@@ -1,4 +1,4 @@
-//! 素材栏的文字页（文字预设与字幕）
+//! 素材面板的文本页（文字预设与片头模板）与字幕页
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -6,11 +6,12 @@ use gpui_kit::*;
 use shotpoet_editor::{FontKey, OpeningText, TextPresetKey, TextStyle, openings, text_presets};
 
 use super::EditingStage;
+use super::timeline::Tint;
 use crate::i18n::{t, t_with};
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
 
-/// 素材栏里示意文字样式用的字体
+/// 素材面板里示意文字样式用的字体
 fn sample_font(style: &TextStyle) -> Font {
     let (family, others): (&'static str, &[&str]) = match FontKey::parse(&style.font) {
         FontKey::Sans => (crate::theme::FONT, &[]),
@@ -27,46 +28,39 @@ fn sample_font(style: &TextStyle) -> Font {
 }
 
 impl EditingStage {
-    /// 文字页：上方为文字样式预设，点击放到播放头处；其下为片头模板，点击加到时间线开头；最下方为字幕
-    pub(super) fn text_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let store = self.store.read(cx);
-        let transcribing = store.editing.transcribing;
-        let resume = store.pending_transcription().is_some();
-        let written = store.speech_written();
-        let quote = store.editing.quote.clone();
-        let (timeline, layout) = self.snapshot(cx);
-        let has_subtitles = timeline.tracks.iter().any(|track| track.subtitles.unwrap_or(false) && !track.items.is_empty());
-        let scope = self.store.read(cx).editing_scope();
-        let can_transcribe = quote.as_ref().is_some_and(|quote| quote.available) && layout.duration > 0.0;
-        let price = quote.map_or(0, |quote| quote.credits_per_minute);
+    /// 文本页：文字预设点击后放到播放头处，片头模板点击后加到时间线开头
+    pub(super) fn text_tab(&mut self, side: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        if side == 1 {
+            return self.openings_page(p, cx).into_any_element();
+        }
 
         let presets = text_presets().into_iter().map(|preset| {
             let key = preset.key;
             let style = preset.style.clone();
-            let size = (style.size * 360.0).round() as f32;
+            let size = (style.size * 300.0).round() as f32;
             let color = parse_color(&style.color);
             let background = style.background.as_deref().map(parse_color);
 
             div()
                 .id(SharedString::from(format!("preset-{}", key.as_str())))
-                .h(px(48.))
-                .flex_none()
+                .h(px(64.))
+                .min_w_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .overflow_hidden()
-                .px_3()
-                .rounded(px(12.))
-                .bg(p.overlay_image)
+                .px(px(8.))
+                .rounded(px(8.))
+                .bg(p.background)
                 .cursor_pointer()
-                .hover(|style| style.opacity(0.85))
+                .hover(move |style| style.bg(p.surface_hover))
                 .child(
                     div()
                         .truncate()
                         .text_size(px(size))
                         .line_height(px(size * 1.2))
                         .font_weight(if style.weight >= 600 { FontWeight::BOLD } else { FontWeight::NORMAL })
-                        .text_color(color)
+                        .text_color(if p.dark || background.is_some() { color } else { p.primary })
                         .when_some(background, |label, background| label.bg(background).rounded(px(6.)).px(px(6.)))
                         .child(t(&format!("agent.editing.preset.{}", key.as_str()))),
                 )
@@ -77,7 +71,11 @@ impl EditingStage {
                 }))
         });
 
-        // 片头模板的卡片：16:9 的示意画面，标题与副标题按模板的字体、颜色、上下次序与高低排列，下方为名称
+        div().grid().grid_cols(2).gap(px(8.)).children(presets).into_any_element()
+    }
+
+    /// 片头模板：16:9 的示意画面，标题与副标题按模板的字体、颜色、上下次序与高低排列，下方为名称
+    fn openings_page(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let openings = openings().into_iter().map(|opening| {
             let mut texts = opening.texts.clone();
 
@@ -91,7 +89,7 @@ impl EditingStage {
                 .group(group.clone())
                 .v_flex()
                 .min_w_0()
-                .gap_1()
+                .gap(px(4.))
                 .cursor_pointer()
                 .child(
                     div()
@@ -103,8 +101,8 @@ impl EditingStage {
                         .gap(px(2.))
                         .p_2()
                         .overflow_hidden()
-                        .rounded(px(12.))
-                        .bg(p.overlay_image)
+                        .rounded(px(8.))
+                        .bg(Palette::DARK.background)
                         .group_hover(group, |style| style.opacity(0.85))
                         .children(texts.into_iter().map(|OpeningText { role, style, .. }| {
                             let size = if role == TextPresetKey::Title { (style.size * 180.).round().max(12.) as f32 } else { 9. };
@@ -126,7 +124,7 @@ impl EditingStage {
                     div()
                         .w_full()
                         .truncate()
-                        .px_1()
+                        .px(px(2.))
                         .t_caption()
                         .text_color(p.secondary)
                         .child(t(&format!("agent.editing.openings.{}", opening.key))),
@@ -134,101 +132,106 @@ impl EditingStage {
                 .on_click(cx.listener(move |this, _, _, cx| this.store.update(cx, |store, cx| store.add_opening(&opening, cx))))
         });
 
+        div().grid().grid_cols(2).gap_x(px(8.)).gap_y(px(10.)).children(openings)
+    }
+
+    /// 字幕页：由台词或语音生成字幕，导入与导出字幕文件
+    pub(super) fn subtitle_tab(&mut self, side: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        let transcribing = store.editing.transcribing;
+        let resume = store.pending_transcription().is_some();
+        let written = store.speech_written();
+        let quote = store.editing.quote.clone();
+        let scope = store.editing_scope();
+        let (timeline, layout) = self.snapshot(cx);
+        let has_subtitles = timeline.tracks.iter().any(|track| track.subtitles.unwrap_or(false) && !track.items.is_empty());
+        let can_transcribe = quote.as_ref().is_some_and(|quote| quote.available) && layout.duration > 0.0;
+        let price = quote.map_or(0, |quote| quote.credits_per_minute);
+        let tone = Tint::Subtitle.tone(p);
         let action = |id: &'static str, name: &'static str, label: String, trail: Option<String>, enabled: bool, busy: bool| {
             div()
                 .id(id)
                 .h_flex()
-                .h(px(36.))
+                .h(px(48.))
                 .flex_none()
-                .gap_2()
-                .px_2()
+                .gap(px(10.))
+                .px(px(6.))
                 .items_center()
-                .rounded(px(12.))
+                .rounded(px(8.))
                 .t_caption()
                 .text_color(if enabled || busy { p.primary } else { p.disabled })
                 .when(enabled, |row| row.cursor_pointer().hover(move |style| style.bg(p.surface_hover)))
-                .child(
-                    div().size(px(24.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(p.surface_hover).child(icon(
-                        name,
-                        16,
-                        p.secondary,
-                    )),
-                )
+                .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(8.)).bg(tone.back).child(icon(
+                    name,
+                    18,
+                    if enabled || busy { tone.text } else { p.disabled },
+                )))
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .children(trail.map(|trail| div().flex_none().text_color(p.tertiary).child(trail)))
         };
 
+        if side == 1 {
+            return div()
+                .v_flex()
+                .gap(px(4.))
+                .child(
+                    action("sub-import", "upload-line", t("agent.editing.importSrt"), None, true, false)
+                        .on_click(cx.listener(|this, _, _, cx| this.import_srt(cx))),
+                )
+                .child(
+                    action("sub-export", "export-line", t("agent.editing.exportSrt"), None, has_subtitles, false)
+                        .when(has_subtitles, |row| row.on_click(cx.listener(|this, _, _, cx| this.export_srt(cx)))),
+                )
+                .into_any_element();
+        }
+
+        let speech = can_transcribe || transcribing || resume || written;
+        let label = if transcribing {
+            "agent.editing.transcribing"
+        } else if written {
+            "canvasCuts.speechSync"
+        } else if resume {
+            "canvasCuts.speechResume"
+        } else {
+            "agent.editing.transcribe"
+        };
+        let price = (!transcribing && !resume && !written).then(|| t_with("agent.editing.perMinute", &[("credits", price.to_string())]));
+
         div()
             .v_flex()
-            .gap_4()
-            .child(div().v_flex().gap_2().children(presets))
-            .child(
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .child(div().px_2().t_caption_strong().text_color(p.secondary).child(t("agent.editing.opening")))
-                    .child(div().grid().grid_cols(2).gap_2().children(openings)),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .child(div().px_2().pb_1().t_caption_strong().text_color(p.secondary).child(t("agent.editing.subtitles")))
-                    .when(!scope.is_empty(), |column| {
-                        column.child(
-                            action("sub-dialogue", "text", t("agent.editing.fromDialogue"), None, true, false).on_click(
-                                cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.subtitles_from_dialogue(cx))),
-                            ),
-                        )
-                    })
-                    .when(can_transcribe || transcribing || resume || written, |column| {
-                        column.child(
-                            action(
-                                "sub-transcribe",
-                                "voice",
-                                if transcribing {
-                                    t("agent.editing.transcribing")
-                                } else if written {
-                                    t("canvasCuts.speechSync")
-                                } else if resume {
-                                    t("canvasCuts.speechResume")
-                                } else {
-                                    t("agent.editing.transcribe")
-                                },
-                                (!transcribing && !resume && !written)
-                                    .then(|| t_with("agent.editing.perMinute", &[("credits", price.to_string())])),
-                                !transcribing,
-                                transcribing,
-                            )
-                            .when(!transcribing, |row| {
-                                row.on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.store.update(cx, crate::store::AppStore::check_subtitles) {
-                                        return;
-                                    }
-                                    let duration = this.snapshot(cx).1.duration;
-
-                                    if !resume && !shotpoet_editor::can_transcribe(duration) {
-                                        this.store
-                                            .update(cx, |store, cx| store.notify_editing(t("agent.editing.transcribeLength"), false, cx));
-                                        return;
-                                    }
-
-                                    this.dialog = Some(super::Dialog::Transcribe);
-                                    cx.notify();
-                                }))
-                            }),
-                        )
-                    })
-                    .child(
-                        action("sub-import", "upload", t("agent.editing.importSrt"), None, true, false)
-                            .on_click(cx.listener(|this, _, _, cx| this.import_srt(cx))),
-                    )
-                    .child(
-                        action("sub-export", "download", t("agent.editing.exportSrt"), None, has_subtitles, false)
-                            .when(has_subtitles, |row| row.on_click(cx.listener(|this, _, _, cx| this.export_srt(cx)))),
-                    ),
-            )
+            .gap(px(4.))
+            .when(!scope.is_empty(), |column| {
+                column.child(
+                    action("sub-dialogue", "text", t("agent.editing.fromDialogue"), None, true, false)
+                        .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.subtitles_from_dialogue(cx)))),
+                )
+            })
+            .when(speech, |column| {
+                column.child(
+                    action("sub-transcribe", "voice", t(label), price, !transcribing, transcribing)
+                        .when(!transcribing, |row| row.on_click(cx.listener(|this, _, _, cx| this.ask_transcribe(cx)))),
+                )
+            })
+            .when(scope.is_empty() && !speech, |column| column.child(super::material::hint(t("desktop.cut.emptySpeech"), p)))
             .into_any_element()
+    }
+
+    /// 识别语音生成字幕：检查时长后弹出确认框
+    pub(super) fn ask_transcribe(&mut self, cx: &mut Context<Self>) {
+        if !self.store.update(cx, crate::store::AppStore::check_subtitles) {
+            return;
+        }
+
+        let duration = self.snapshot(cx).1.duration;
+        let resume = self.store.read(cx).pending_transcription().is_some();
+
+        if !resume && !shotpoet_editor::can_transcribe(duration) {
+            self.store.update(cx, |store, cx| store.notify_editing(t("agent.editing.transcribeLength"), false, cx));
+            return;
+        }
+
+        self.dialog = Some(super::Dialog::Transcribe);
+        cx.notify();
     }
 
     fn import_srt(&mut self, cx: &mut Context<Self>) {

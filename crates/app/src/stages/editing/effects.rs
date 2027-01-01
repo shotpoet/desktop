@@ -1,4 +1,4 @@
-//! 素材栏的效果页，与属性面板里的效果、蒙版、抠像、防抖等分组
+//! 素材面板的转场、特效与调节页，与属性面板里的效果、蒙版、抠像、防抖等分组
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,37 +14,47 @@ use shotpoet_editor::{
 };
 use shotpoet_engine::{Control, Pack, PackKind, Step, pack, packs, param_value};
 
-use super::EditingStage;
+use super::material::hint;
 use super::timeline::{transition_label, transition_value};
-use super::widgets::{Tip, field, inset_ring2, reset_button, section, segmented, switch};
+use super::widgets::{Tip, drop_button, field, inset_ring2, reset_button, soft_button, switch, tool_button};
+use super::{EditingStage, MaterialTab};
 use crate::i18n::{t, t_or, t_with};
 use crate::store::{Analysis, PreviewEvent};
 use crate::theme::{Palette, Typography};
-use crate::ui::icon;
-use crate::ui::segmented::segmented_grid;
 
 /// 参数的写入：参数名与新的取值
 type ParamApply = Rc<dyn Fn(&mut EditingStage, &str, f64, &mut Context<EditingStage>)>;
 
-const KINDS: [(PackKind, &str); 4] = [
-    (PackKind::Effect, "effects.tabs.effect"),
-    (PackKind::Filter, "effects.tabs.filter"),
-    (PackKind::Transition, "effects.tabs.transition"),
-    (PackKind::Audio, "effects.tabs.audio"),
-];
-
-/// 效果页的状态：选中的种类与已经画好的缩略图
+/// 效果页的状态：已经画好的缩略图
+#[derive(Default)]
 pub(crate) struct EffectsPage {
-    kind: PackKind,
     started: bool,
     ready: bool,
     cards: HashMap<String, PathBuf>,
 }
 
-impl Default for EffectsPage {
-    fn default() -> Self {
-        Self { kind: PackKind::Effect, started: false, ready: false, cards: HashMap::new() }
+/// 左侧的一个分栏
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Basic,
+    /// 某一类效果包里的一个分类
+    Packs(PackKind, &'static str),
+    /// 全部音频效果
+    Sound,
+}
+
+/// 某一类效果包的分类，「基础」排在最前
+fn categories(kind: PackKind) -> Vec<&'static str> {
+    let mut found: Vec<&'static str> = Vec::new();
+
+    for pack in packs().iter().filter(|pack| pack.kind == kind) {
+        if !found.contains(&pack.category.as_str()) {
+            found.push(&pack.category);
+        }
     }
+
+    found.sort_by_key(|category| *category != "Basic");
+    found
 }
 
 /// 上游的英文标签换成语言包里的键：`Blur Frame` 为 `blurFrame`
@@ -75,15 +85,16 @@ fn shown(value: f64, step: f64, unit: &str) -> String {
 
     match unit {
         "" => number,
-        "%" | "°" => format!("{number}{unit}"),
+        "°" => format!("{number}{unit}"),
         _ => format!("{number} {unit}"),
     }
 }
 
 fn percent(value: f64) -> String {
-    format!("{}%", (value * 100.0).round() as i64)
+    format!("{} %", (value * 100.0).round() as i64)
 }
 
+/// 文字选项：高 36、圆角 8，选中为 2px `accent` 描边
 fn chip(id: impl Into<ElementId>, label: String, active: bool, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -92,7 +103,7 @@ fn chip(id: impl Into<ElementId>, label: String, active: bool, p: Palette) -> St
         .items_center()
         .justify_center()
         .px_2()
-        .rounded(px(12.))
+        .rounded(px(8.))
         .bg(p.surface_hover)
         .t_caption()
         .text_color(p.primary)
@@ -101,10 +112,6 @@ fn chip(id: impl Into<ElementId>, label: String, active: bool, p: Palette) -> St
         .hover(move |style| style.bg(p.surface_pressed))
         .child(div().min_w_0().truncate().child(label.clone()))
         .tip(label)
-}
-
-fn heading(label: String, p: Palette) -> Div {
-    div().px_1().t_caption_strong().text_color(p.secondary).child(label)
 }
 
 impl EditingStage {
@@ -142,72 +149,82 @@ impl EditingStage {
         .detach();
     }
 
-    /// 效果页：画面、滤镜、转场与音频四类，各按分类列出，点击用到选中的片段，再点一次移除
-    pub(super) fn effects_tab(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        self.load_packs(cx);
-
-        let kind = self.effects.kind;
-        let labels: Vec<(PackKind, SharedString)> = KINDS.iter().map(|(value, key)| (*value, t(key).into())).collect();
-        // 一行四项只放得下两个字的名称，更长的排成两行
-        let columns = if labels.iter().any(|(_, label)| label.chars().count() > 2) { 2 } else { KINDS.len() };
-        let stage = cx.entity();
-        let tabs = segmented_grid("effects-kind", labels, &[], &kind, columns, cx, move |kind, _, cx| {
-            stage.update(cx, |this, cx| {
-                this.effects.kind = kind;
-                this.material_scroll.set_offset(point(px(0.), px(0.)));
-                cx.notify();
-            });
-        })
-        .into_any_element();
-        let basic = match kind {
-            PackKind::Transition => Some(self.basic_transitions(p, cx)),
-            PackKind::Filter => Some(self.basic_filters(p, cx)),
-            _ => None,
+    /// 转场、特效与调节页的分栏
+    fn sides_of(&self) -> Vec<Side> {
+        let packs = |kind| -> Vec<Side> {
+            if self.effects.ready { categories(kind).into_iter().map(|category| Side::Packs(kind, category)).collect() } else { Vec::new() }
         };
-        let listed = self.effects.ready && (kind != PackKind::Transition || self.place == TransitionPlace::Join);
+
+        match self.tab {
+            MaterialTab::Transition => [vec![Side::Basic], packs(PackKind::Transition)].concat(),
+            MaterialTab::Adjust => [vec![Side::Basic], packs(PackKind::Filter)].concat(),
+            MaterialTab::Effect if self.effects.ready => [packs(PackKind::Effect), vec![Side::Sound]].concat(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// 分栏的名称：内置的一组为「内置」，效果包按上游的分类
+    pub(super) fn pack_sides(&mut self, cx: &mut Context<Self>) -> Vec<String> {
+        self.load_packs(cx);
+        self.sides_of()
+            .into_iter()
+            .map(|side| match side {
+                Side::Basic => t("desktop.cut.side.builtin"),
+                Side::Packs(_, category) => label_of("categories", category),
+                Side::Sound => t("effects.tabs.audio"),
+            })
+            .collect()
+    }
+
+    /// 转场页：先选位置（片头、接缝或片尾），再点内置转场或效果包
+    pub(super) fn transition_tab(&mut self, side: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        match self.sides_of().get(side) {
+            Some(Side::Packs(kind, category)) => self.pack_page(*kind, category, p, cx),
+            _ => self.basic_transitions(p, cx).into_any_element(),
+        }
+    }
+
+    /// 特效页：画面特效与音频特效，点击用到选中的片段，再点一次移除
+    pub(super) fn effect_tab(&mut self, side: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        match self.sides_of().get(side) {
+            Some(Side::Packs(kind, category)) => self.pack_page(*kind, category, p, cx),
+            Some(Side::Sound) => {
+                let active = self.active_packs(PackKind::Audio, cx);
+                let cards: Vec<_> = packs()
+                    .iter()
+                    .filter(|pack| pack.kind == PackKind::Audio)
+                    .map(|pack| self.pack_card(pack, active.contains(&pack.id), p, cx))
+                    .collect();
+
+                div().v_flex().gap(px(12.)).child(note(p)).child(div().grid().grid_cols(2).gap(px(8.)).children(cards)).into_any_element()
+            }
+            _ => hint(t("common.loading"), p).into_any_element(),
+        }
+    }
+
+    /// 调节页：内置滤镜与滤镜包
+    pub(super) fn adjust_tab(&mut self, side: usize, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        match self.sides_of().get(side) {
+            Some(Side::Packs(kind, category)) => self.pack_page(*kind, category, p, cx),
+            _ => self.basic_filters(p, cx).into_any_element(),
+        }
+    }
+
+    /// 某一类效果包里的一个分类
+    fn pack_page(&self, kind: PackKind, category: &str, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.active_packs(kind, cx);
+        let cards: Vec<_> = packs()
+            .iter()
+            .filter(|pack| pack.kind == kind && pack.category == category)
+            .map(|pack| self.pack_card(pack, active.contains(&pack.id), p, cx))
+            .collect();
 
         div()
             .v_flex()
-            .gap_4()
-            .child(tabs)
-            .children(basic)
-            .when(listed, |page| {
-                page.child(div().px_1().t_caption().text_color(p.tertiary).child(t("effects.desktopOnly")))
-                    .children(self.pack_groups(kind, p, cx))
-            })
+            .gap(px(12.))
+            .child(note(p))
+            .child(div().grid().grid_cols(3).gap_x(px(8.)).gap_y(px(10.)).children(cards))
             .into_any_element()
-    }
-
-    /// 某一类效果包，按分类分组
-    fn pack_groups(&self, kind: PackKind, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let active = self.active_packs(kind, cx);
-        let mut groups: Vec<(&str, Vec<AnyElement>)> = Vec::new();
-
-        for pack in packs().iter().filter(|pack| pack.kind == kind) {
-            let card = self.pack_card(pack, active.contains(&pack.id), p, cx);
-
-            match groups.iter_mut().find(|(category, _)| *category == pack.category) {
-                Some((_, cards)) => cards.push(card),
-                None => groups.push((&pack.category, vec![card])),
-            }
-        }
-
-        // 「基础」排在最前
-        groups.sort_by_key(|(category, _)| *category != "Basic");
-
-        groups
-            .into_iter()
-            .map(|(category, cards)| {
-                let columns = if kind == PackKind::Audio { 2 } else { 3 };
-
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .child(heading(label_of("categories", category), p))
-                    .child(div().grid().grid_cols(columns).gap(px(6.)).children(cards))
-                    .into_any_element()
-            })
-            .collect()
     }
 
     fn pack_card(&self, pack: &'static Pack, active: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -243,15 +260,23 @@ impl EditingStage {
                     .relative()
                     .w_full()
                     .aspect_ratio(1.)
-                    .rounded(px(10.))
+                    .rounded(px(8.))
                     .overflow_hidden()
                     .bg(p.surface_hover)
                     .when_some(self.effects.cards.get(&pack.id).cloned(), |card, path| {
-                        card.child(img(path).size_full().rounded(px(10.)).object_fit(ObjectFit::Cover))
+                        card.child(img(path).size_full().rounded(px(8.)).object_fit(ObjectFit::Cover))
                     })
-                    .when(active, |card| card.child(div().absolute().inset_0().rounded(px(10.)).border_2().border_color(p.accent))),
+                    .when(active, |card| card.child(div().absolute().inset_0().rounded(px(8.)).border_2().border_color(p.accent))),
             )
-            .child(div().w_full().t_caption().text_color(p.primary).truncate().text_center().child(name.clone()))
+            .child(
+                div()
+                    .w_full()
+                    .px(px(2.))
+                    .t_caption()
+                    .text_color(if active { p.primary } else { p.secondary })
+                    .truncate()
+                    .child(name.clone()),
+            )
             .tip(name)
             .on_click(click)
             .into_any_element()
@@ -311,8 +336,8 @@ impl EditingStage {
 
         div()
             .v_flex()
-            .gap_2()
-            .child(segmented(
+            .gap(px(12.))
+            .child(super::widgets::segmented(
                 "transition-place",
                 places.iter().map(|(value, key)| (t(key), *value == place)).collect(),
                 p,
@@ -342,8 +367,7 @@ impl EditingStage {
                         })),
                 )
             })
-            .child(heading(t("effects.basic"), p))
-            .child(div().grid().grid_cols(2).gap(px(6.)).children(chips))
+            .child(div().grid().grid_cols(3).gap(px(8.)).children(chips))
     }
 
     fn basic_filters(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
@@ -356,7 +380,7 @@ impl EditingStage {
         });
         let chips: Vec<AnyElement> = choices.collect();
 
-        div().v_flex().gap_2().child(heading(t("effects.basic"), p)).child(div().grid().grid_cols(2).gap(px(6.)).children(chips))
+        div().grid().grid_cols(3).gap(px(8.)).children(chips)
     }
 
     fn edit_fx(&mut self, key: &str, tag: &str, cx: &mut Context<Self>, change: impl Fn(&mut Fx)) {
@@ -437,7 +461,8 @@ impl EditingStage {
         fields
     }
 
-    fn switch_row(
+    /// 一行开关
+    pub(super) fn switch_row(
         &self,
         id: &str,
         label: String,
@@ -446,28 +471,23 @@ impl EditingStage {
         apply: impl Fn(&mut EditingStage, bool, &mut Context<EditingStage>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let toggle = switch(SharedString::from(format!("{id}-switch")), on, p);
+
         div()
             .id(SharedString::from(id.to_owned()))
-            .h_flex()
-            .h(px(32.))
-            .items_center()
-            .justify_between()
-            .t_caption()
-            .text_color(p.secondary)
             .cursor_pointer()
-            .child(label)
-            .child(switch(SharedString::from(format!("{id}-switch")), on, p))
+            .child(field(label, None, div().h_flex().child(toggle), p))
             .on_click(cx.listener(move |this, _, _, cx| apply(this, !on, cx)))
             .into_any_element()
     }
 
     /// 片段上的效果包：逐个列出，可停用、移除与调整参数
-    pub(super) fn pack_section(&self, item: &Item, audio: bool, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn pack_section(&self, item: &Item, kind: PackKind, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let effects = &item.fx.as_ref()?.effects;
         let mut children = Vec::new();
 
         for effect in effects {
-            let Some(pack) = pack(&effect.id).filter(|pack| !audio || pack.kind == PackKind::Audio) else { continue };
+            let Some(pack) = pack(&effect.id).filter(|pack| pack.kind == kind) else { continue };
             let (key, id) = (item.key.clone(), effect.id.clone());
             let row = {
                 let (switch_key, switch_id) = (key.clone(), id.clone());
@@ -478,7 +498,7 @@ impl EditingStage {
                     .h(px(32.))
                     .gap_2()
                     .items_center()
-                    .t_body()
+                    .t_caption_strong()
                     .text_color(if effect.off { p.tertiary } else { p.primary })
                     .child(div().flex_1().min_w_0().truncate().child(pack_name(pack)))
                     .child(switch(SharedString::from(format!("pack-on-{id}")), !effect.off, p).on_click(cx.listener(
@@ -489,18 +509,7 @@ impl EditingStage {
                         },
                     )))
                     .child(
-                        div()
-                            .id(SharedString::from(format!("pack-remove-{id}")))
-                            .size(px(24.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(p.surface_hover))
-                            .child(icon("close", 16, p.secondary))
-                            .tip(t("effects.remove"))
+                        tool_button(SharedString::from(format!("pack-remove-{id}")), "trash", t("effects.remove"), None, false, false, p)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.edit_fx(&remove_key, "packRemove", cx, |fx| fx.effects.retain(|effect| effect.id != remove_id));
                             })),
@@ -528,10 +537,13 @@ impl EditingStage {
         }
 
         let key = item.key.clone();
-        let reset = reset_button("reset-packs", t("agent.editing.reset"), p)
-            .on_click(cx.listener(move |this, _, _, cx| this.edit_fx(&key, "packReset", cx, |fx| fx.effects.clear())));
+        let reset = reset_button("reset-packs", t("agent.editing.reset"), p).on_click(cx.listener(move |this, _, _, cx| {
+            this.edit_fx(&key, "packReset", cx, |fx| {
+                fx.effects.retain(|effect| shotpoet_engine::pack(&effect.id).is_none_or(|pack| pack.kind != kind));
+            });
+        }));
 
-        Some(section(t("effects.title"), Some(reset.into_any_element()), children, p).into_any_element())
+        Some(self.group("packs", t("effects.title"), vec![reset.into_any_element()], children, p, cx).into_any_element())
     }
 
     /// 接缝转场包的参数
@@ -550,8 +562,17 @@ impl EditingStage {
         self.param_fields("join", effect, pack, apply, p, cx)
     }
 
-    /// 叠加画面的混合模式
-    pub(super) fn blend_field(&self, item: &Item, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// 混合模式，主轨片段固定为正常
+    pub(super) fn blend_field(&self, item: &Item, main: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        if main {
+            let fixed = drop_button("blend-main", t("effects.blends.normal"), true, p)
+                .cursor_default()
+                .opacity(0.48)
+                .tip(t("desktop.cut.blendMain"));
+
+            return field(t("effects.blend"), None, div().h_flex().child(fixed), p).into_any_element();
+        }
+
         let options = std::iter::once("normal").chain(BLENDS).map(|name| (t(&format!("effects.blends.{name}")), name.to_owned())).collect();
         let current = item.fx.as_ref().and_then(|fx| fx.blend.clone()).unwrap_or_else(|| "normal".to_owned());
         let key = item.key.clone();
@@ -604,7 +625,7 @@ impl EditingStage {
         let options =
             std::iter::once("none").chain(MASK_SHAPES).map(|name| (t(&format!("effects.shapes.{name}")), name.to_owned())).collect();
         let key = item.key.clone();
-        let mut children = vec![self.select_field(
+        let shape = self.select_field(
             "mask",
             options,
             mask.as_ref().map_or_else(|| "none".to_owned(), |mask| mask.shape.clone()),
@@ -619,7 +640,8 @@ impl EditingStage {
                 });
             },
             cx,
-        )];
+        );
+        let mut children = vec![field(t("desktop.cut.shape"), None, shape, p).into_any_element()];
 
         if let Some(mask) = mask {
             type Get = fn(&mut Mask) -> &mut f64;
@@ -647,23 +669,19 @@ impl EditingStage {
             for (name, label, min, max, share, get) in rows {
                 let key = item.key.clone();
                 let value = *get(&mut mask.clone());
-                let slider = self.slider(
-                    &format!("mask-{name}"),
-                    value,
-                    min,
-                    max,
-                    if share { 0.01 } else { 1.0 },
-                    if share { percent(value) } else { shown(value, 1.0, "°") },
-                    p,
-                    move |this, value, cx| {
-                        this.edit_fx(&key, &format!("mask-{name}"), cx, |fx| {
-                            if let Some(mask) = &mut fx.mask {
-                                *get(mask) = value;
-                            }
-                        });
-                    },
-                    cx,
-                );
+                let id = format!("mask-{name}");
+                let apply = move |this: &mut Self, value: f64, cx: &mut Context<Self>| {
+                    this.edit_fx(&key, &format!("mask-{name}"), cx, |fx| {
+                        if let Some(mask) = &mut fx.mask {
+                            *get(mask) = value;
+                        }
+                    });
+                };
+                let slider = if share {
+                    self.share_slider(&id, value, min, max, 0.01, percent(value), p, apply, cx)
+                } else {
+                    self.slider(&id, value, min, max, 1.0, shown(value, 1.0, "°"), p, apply, cx)
+                };
 
                 children.push(field(t(label), None, slider, p).into_any_element());
             }
@@ -686,7 +704,7 @@ impl EditingStage {
             ));
         }
 
-        section(t("effects.mask"), None, children, p).into_any_element()
+        self.group("mask", t("effects.mask"), Vec::new(), children, p, cx).into_any_element()
     }
 
     /// 抠像：保留的主体与边缘羽化
@@ -712,13 +730,13 @@ impl EditingStage {
 
         if let Some(cutout) = cutout {
             let key = item.key.clone();
-            let slider = self.slider(
+            let slider = self.share_slider(
                 "cutout-feather",
                 cutout.feather,
                 0.0,
                 0.05,
                 0.001,
-                format!("{}%", (cutout.feather * 1000.0).round() / 10.0),
+                format!("{} %", (cutout.feather * 1000.0).round() / 10.0),
                 p,
                 move |this, value, cx| {
                     this.edit_fx(&key, "cutoutFeather", cx, |fx| {
@@ -739,7 +757,7 @@ impl EditingStage {
             children.push(div().t_caption().text_color(p.tertiary).child(note).into_any_element());
         }
 
-        section(t("effects.cutout"), None, children, p).into_any_element()
+        self.group("cutout", t("effects.cutout"), Vec::new(), children, p, cx).into_any_element()
     }
 
     /// 防抖：开关、平滑程度与最大放大
@@ -760,7 +778,7 @@ impl EditingStage {
 
             for (name, label, value, min, max, get) in rows {
                 let key = item.key.clone();
-                let slider = self.slider(
+                let slider = self.share_slider(
                     &format!("stabilize-{name}"),
                     value,
                     min,
@@ -784,7 +802,9 @@ impl EditingStage {
             children.extend(self.analysis_row("stabilize", p, cx));
         }
 
-        section(t("effects.stabilize"), Some(toggle.into_any_element()), children, p).into_any_element()
+        let trail = vec![div().h(px(32.)).pr(px(6.)).flex().items_center().child(toggle).into_any_element()];
+
+        self.group("stabilize", t("effects.stabilize"), trail, children, p, cx).into_any_element()
     }
 
     /// 分析的进度，失败时带原因与重试
@@ -801,10 +821,15 @@ impl EditingStage {
                 .items_start()
                 .child(div().text_color(p.warning).child(t_with("effects.failed", &[("reason", reason.clone())])))
                 .child(
-                    reset_button(SharedString::from(format!("retry-{id}")), t("effects.retry"), p)
+                    soft_button(SharedString::from(format!("retry-{id}")), None, t("effects.retry"), true, p)
                         .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |_, cx| cx.emit(PreviewEvent::Analyse)))),
                 )
                 .into_any_element(),
         })
     }
+}
+
+/// 效果包只在桌面客户端显示与导出
+fn note(p: Palette) -> Div {
+    div().w_full().t_caption().text_color(p.tertiary).child(t("effects.desktopOnly"))
 }

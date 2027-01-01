@@ -8,12 +8,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use shotpoet_editor::Edit;
 
-use super::widgets::{Tip as _, inset_ring, pill};
-use super::{Choice, Dialog, EditingStage, Menu, PickCallback};
+use super::widgets::{Tip as _, drop_button, inset_ring, pill};
+use super::{Choice, CutView, Dialog, EditingStage, Menu, PickCallback};
 use crate::i18n::{Language, language, t, t_with};
 use crate::store::editing::edit_id;
 use crate::theme::{Palette, Typography};
 use crate::ui::icon;
+use crate::ui::motion::cubic_out;
 
 fn episode_tag(number: i64) -> String {
     format!("EP {number:02}")
@@ -23,6 +24,44 @@ fn cut_time(timestamp: i64) -> Option<String> {
     let time = chrono::DateTime::from_timestamp_millis(timestamp)?.with_timezone(&chrono::Local);
     let format = if language() == Language::Es { "%-d/%-m %H:%M" } else { "%-m/%-d %H:%M" };
     Some(time.format(format).to_string())
+}
+
+/// 操作菜单里的一行
+#[derive(Clone)]
+pub struct Action {
+    pub icon: &'static str,
+    pub label: String,
+    pub enabled: bool,
+    /// 单选项的选中状态
+    pub checked: Option<bool>,
+    /// 与上一行之间画分隔线
+    pub apart: bool,
+    pub on_pick: Rc<dyn Fn(&mut EditingStage, &mut Window, &mut Context<EditingStage>)>,
+}
+
+impl Action {
+    pub fn new(
+        icon: &'static str,
+        label: String,
+        on_pick: impl Fn(&mut EditingStage, &mut Window, &mut Context<EditingStage>) + 'static,
+    ) -> Self {
+        Self { icon, label, enabled: true, checked: None, apart: false, on_pick: Rc::new(on_pick) }
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self
+    }
+
+    pub fn apart(mut self) -> Self {
+        self.apart = true;
+        self
+    }
 }
 
 /// 菜单里的一行：高 36、圆角 12，选中项 `surface-hover` 底
@@ -85,21 +124,14 @@ impl EditingStage {
 
         let collection = scope.is_empty();
         let cuts_pill = (!(collection && edits.is_empty())).then(|| {
-            pill("cuts-pill", open(&menu, |menu| matches!(menu, Menu::Cuts)), p)
+            pill("cuts-pill", open(&menu, |menu| matches!(menu, Menu::Cuts(_))), p)
                 .when(compact, |d| d.px_2().gap_1())
                 .when(!compact, |d| d.child(icon("layers", 16, p.secondary)))
                 .child(div().min_w_0().truncate().child(current.as_ref().map_or_else(|| t("agent.editing.cuts"), |edit| edit.name.clone())))
                 .child(icon("chevron-down", 16, p.secondary))
                 .child(self.measure("pill:cuts"))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu = Some(Menu::Cuts);
-                    this.renaming = None;
-                    this.store.update(cx, |store, cx| {
-                        if store.canvas_board.is_some() && store.account.workspace.is_some() && !store.editing.playing {
-                            store.refresh_canvas_cuts(cx);
-                        }
-                    });
-                    cx.notify();
+                    this.open_cuts("pill:cuts", cx);
                 }))
         });
 
@@ -116,12 +148,12 @@ impl EditingStage {
             .px(px(12.))
             .gap_2()
             .items_center()
-            .rounded(px(10.))
+            .rounded(px(8.))
             .bg(p.surface)
             .t_body_strong()
-            .shadow(vec![inset_ring(p.alpha2)])
+            .shadow(vec![inset_ring(p.border)])
             .text_color(if share_enabled { p.primary } else { p.disabled })
-            .when(share_enabled, |button| button.cursor_pointer().hover(move |style| style.shadow(vec![inset_ring(p.border)])))
+            .when(share_enabled, |button| button.cursor_pointer().hover(move |style| style.bg(p.surface_hover)))
             .child(icon("share", 20, if share_enabled { p.primary } else { p.disabled }))
             .when(!narrow, |button| button.child(t("agent.editing.share")))
             .when(narrow, |button| button.px(px(6.)))
@@ -134,44 +166,8 @@ impl EditingStage {
                 }))
             });
 
-        let export = div()
-            .id("export")
-            .h_flex()
-            .h(px(32.))
-            .flex_none()
-            .px(px(12.))
-            .gap_2()
-            .items_center()
-            .rounded(px(10.))
-            .bg(p.primary)
-            .t_body_strong()
-            .text_color(p.inverse)
-            .when(!export_enabled, |button| button.opacity(0.48))
-            .when(export_enabled, |button| button.cursor_pointer().hover(|style| style.opacity(0.9)))
-            .child(icon("download", 20, p.inverse))
-            .when(!narrow, |button| button.child(t("agent.editing.export")))
-            .when(narrow, |button| button.px(px(6.)))
-            .when(export_enabled, |button| {
-                button.on_click(cx.listener(|this, _, _, cx| {
-                    this.store.update(cx, |store, cx| {
-                        if store.canvas_board.is_some() {
-                            store.ensure_canvas_edit(
-                                |store, _, cx| {
-                                    store.editing.export_requests += 1;
-                                    cx.notify();
-                                },
-                                cx,
-                            );
-                            return;
-                        }
-                        store.flush_all(cx);
-                        store.editing.export_requests += 1;
-                        cx.notify();
-                    });
-                }))
-            });
-
         let canvas = store.canvas_board.is_some();
+        let export = self.export_button(export_enabled, narrow, p, cx).into_any_element();
         let export =
             self.editor_actions(export, current.is_some() && timeline.tracks.iter().any(|track| !track.items.is_empty()), narrow, p, cx);
         let export = div()
@@ -188,21 +184,25 @@ impl EditingStage {
                         .gap_1()
                         .h(px(32.))
                         .px_2()
-                        .rounded(px(10.))
-                        .bg(p.accent)
-                        .text_color(p.inverse)
+                        .rounded(px(8.))
+                        .bg(p.surface)
+                        .shadow(vec![inset_ring(p.border)])
+                        .text_color(p.primary)
                         .t_body_strong()
                         .whitespace_nowrap()
                         .cursor_pointer()
-                        .hover(|s| s.opacity(0.9))
+                        .hover(move |s| s.bg(p.surface_hover))
                         .tip(t("studio.title"))
-                        .child(icon("agent-editing", 18, p.inverse))
+                        .child(icon("agent-editing", 18, p.primary))
                         .when(!narrow, |d| d.child(t("studio.title")))
                         .on_click(cx.listener(|this, _, window, cx| crate::studio::open(this.store.clone(), window, cx))),
                 )
             })
             .child(export)
             .into_any_element();
+        if self.cut_view == CutView::Full {
+            return self.studio_bar(export_enabled, p, cx);
+        }
         if canvas {
             return self.cut_bar(cuts_pill.map(IntoElement::into_any_element), export, p, cx);
         }
@@ -213,8 +213,6 @@ impl EditingStage {
             .px_4()
             .gap_2()
             .items_center()
-            .border_b_1()
-            .border_color(p.alpha2)
             .child(scope_pill)
             .children(cuts_pill)
             .children(version_pill)
@@ -222,6 +220,244 @@ impl EditingStage {
             .when(show_versions, |bar| bar.child(share))
             .child(export)
             .into_any_element()
+    }
+
+    /// 在 `anchor` 下方打开方案菜单
+    pub(super) fn open_cuts(&mut self, anchor: &'static str, cx: &mut Context<Self>) {
+        self.menu = Some(Menu::Cuts(anchor));
+        self.renaming = None;
+        self.store.update(cx, |store, cx| {
+            if store.canvas_board.is_some() && store.account.workspace.is_some() && !store.editing.playing {
+                store.refresh_canvas_cuts(cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// 在 `anchor` 下方打开一组操作
+    pub(super) fn open_actions(&mut self, anchor: &str, width: f32, rows: Vec<Action>, cx: &mut Context<Self>) {
+        self.menu = Some(Menu::Actions { anchor: anchor.to_owned(), width, rows: Rc::new(rows) });
+        cx.notify();
+    }
+
+    /// 导出按钮：高 32、圆角 8，`surface` 底加描边
+    fn export_button(&self, enabled: bool, narrow: bool, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("export")
+            .h_flex()
+            .h(px(32.))
+            .px(px(8.))
+            .gap(px(6.))
+            .flex_none()
+            .items_center()
+            .rounded(px(8.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .t_body_strong()
+            .text_color(if p.dark { p.on_image } else { p.primary })
+            .whitespace_nowrap()
+            .child(icon("export-line", 20, if p.dark { p.on_image } else { p.primary }))
+            .when(!narrow, |button| button.pr(px(10.)).child(t("agent.editing.confirmExport")))
+            .when(!enabled, |button| button.opacity(0.48))
+            .when(enabled, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.surface_hover))
+                    .active(move |style| style.bg(p.surface_pressed))
+                    .on_click(cx.listener(|this, _, _, cx| this.request_export(cx)))
+            })
+    }
+
+    fn request_export(&mut self, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            if store.canvas_board.is_some() {
+                store.ensure_canvas_edit(
+                    |store, _, cx| {
+                        store.editing.export_requests += 1;
+                        cx.notify();
+                    },
+                    cx,
+                );
+                return;
+            }
+            store.flush_all(cx);
+            store.editing.export_requests += 1;
+            cx.notify();
+        });
+    }
+
+    /// 浮层的顶栏：高 64，左侧返回，标题居中，右侧导出、智能工具与更多操作
+    fn studio_bar(&mut self, export_enabled: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        let local = store.local_cuts();
+        let timeline = store.current_timeline();
+        let updates = store.replacements(&timeline).len();
+        let name = store.current_edit_ref().map(|edit| edit.name.clone()).unwrap_or_default();
+        let status = self.cut_status(&timeline, p, cx);
+        let corner = |id: &'static str, glyph: &'static str, label: String| {
+            div()
+                .id(id)
+                .relative()
+                .size(px(40.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(12.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(p.surface_hover))
+                .child(icon(glyph, 24, p.primary))
+                .tip(label)
+        };
+
+        let bar = div()
+            .relative()
+            .h_flex()
+            .h(px(64.))
+            .flex_none()
+            .px(px(12.))
+            .items_center()
+            .window_control_area(WindowControlArea::Drag)
+            .child(crate::workspace::chrome::traffic_lights().when(!cfg!(target_os = "macos") || self.fullscreen, |gap| gap.w_0()))
+            .child(
+                div()
+                    .id("cut-back")
+                    .size(px(40.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(12.))
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.border)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.surface_hover))
+                    .active(move |style| style.bg(p.surface_pressed))
+                    .child(icon("arrow-back", 24, p.primary))
+                    .tip(t("desktop.cut.back"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(CutView::Closed))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(260.))
+                    .right(px(260.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .t_title()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.primary)
+                    .child(div().min_w_0().truncate().child(t_with("desktop.cut.heading", &[("name", name)]))),
+            )
+            .child(div().flex_1())
+            .when(updates > 0, |bar| {
+                bar.child(
+                    pill("cut-updates", matches!(self.menu, Some(Menu::Updates)), p)
+                        .relative()
+                        .mr(px(8.))
+                        .child(icon("sync", 16, p.accent))
+                        .child(div().truncate().child(t_with("canvas.cut.updates", &[("count", updates.to_string())])))
+                        .child(self.measure("pill:updates"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.menu = Some(Menu::Updates);
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(self.export_button(export_enabled, false, p, cx))
+            .child(div().ml(px(27.)).mr(px(16.)).h(px(16.)).w(px(1.)).flex_none().bg(p.border_strong))
+            .when(!local, |bar| {
+                bar.child(
+                    corner("cut-tools", "robot", t("desktop.cut.tools"))
+                        .mr(px(4.))
+                        .child(self.measure("cut-tools"))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_tools(cx))),
+                )
+            })
+            .child(
+                corner("cut-setup", "nut", t("desktop.cut.setup"))
+                    .child(self.measure("cut-setup"))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_setup(cx))),
+            )
+            .child(crate::workspace::chrome::window_controls());
+
+        div().v_flex().flex_none().child(bar).children(status).into_any_element()
+    }
+
+    /// 智能工具：粗剪、对比粗剪、擦除字幕与识别语音
+    fn open_tools(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let rough = !store.editing.roughing && store.rough_footage().0 > 0;
+        let erase = self.erasable(cx);
+        let speech = store.editing.quote.as_ref().is_some_and(|quote| quote.available)
+            && !store.editing.transcribing
+            && self.snapshot(cx).1.duration > 0.0;
+        let mut rows = vec![
+            Action::new(
+                "enhance",
+                t(if store.editing.roughing { "canvas.cut.roughBusy" } else { "canvas.cut.rough" }),
+                |this, window, cx| {
+                    this.open_rough(window, cx);
+                },
+            )
+            .enabled(rough),
+        ];
+
+        if store.rough_comparison().is_some() {
+            rows.push(Action::new("replace", t("canvas.cut.changes.title"), |this, _, cx| {
+                this.menu = Some(Menu::Compare);
+                cx.notify();
+            }));
+        }
+
+        rows.push(
+            Action::new("erase-subtitles", t("common.eraseSubtitles"), |this, _, cx| {
+                if let Some(key) = this.erasable(cx) {
+                    this.open_erase(key, cx);
+                }
+            })
+            .enabled(erase.is_some()),
+        );
+        rows.push(Action::new("voice", t("agent.editing.transcribe"), |this, _, cx| this.ask_transcribe(cx)).enabled(speech));
+        self.open_actions("cut-tools", 240., rows, cx);
+    }
+
+    /// 更多操作：专业剪辑、发送到所选的剪辑工具、显示剪辑节点与停靠到画布
+    fn open_setup(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let local = store.local_cuts();
+        let ready = store.editing.cuts_ready;
+        let clips = store.current_timeline().tracks.iter().any(|track| !track.items.is_empty());
+        let tool = cx.global::<crate::editors::Settings>().tool;
+        let mut rows = vec![Action::new("agent-editing", t("studio.title"), |this, window, cx| {
+            crate::studio::open(this.store.clone(), window, cx);
+        })];
+
+        if tool != crate::editors::Tool::ShotPoet {
+            rows.push(Action::new("share", tool.action(), |this, _, cx| this.request_editor(None, cx)).enabled(clips));
+        }
+
+        if ready && !local {
+            rows.push(
+                Action::new("nav-canvas", t("canvas.cut.showNode"), |this, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.ensure_canvas_edit(|_, edit, cx| cx.emit(crate::store::ShowCut(edit.key)), cx);
+                    });
+                })
+                .apart(),
+            );
+        }
+
+        rows.push(Action::new("dock-bottom", t("desktop.cut.dock"), |this, window, cx| {
+            this.focus.focus(window, cx);
+            cx.emit(CutView::Dock);
+        }));
+        self.open_actions("cut-setup", 220., rows, cx);
     }
 
     pub(super) fn finish_rename(&mut self, event: Option<&InputEvent>, cx: &mut Context<Self>) {
@@ -265,25 +501,32 @@ impl EditingStage {
         }
         let anchor = match &menu {
             Menu::Scope => "pill:scope".to_owned(),
-            Menu::Cuts => "pill:cuts".to_owned(),
+            Menu::Cuts(anchor) => (*anchor).to_owned(),
             Menu::Updates => "pill:updates".to_owned(),
+            Menu::Compare if self.cut_view == CutView::Full => "cut-tools".to_owned(),
             Menu::Compare => "pill:compare".to_owned(),
+            Menu::Actions { anchor, .. } => anchor.clone(),
             Menu::Choice(choice) => choice.anchor.clone(),
             Menu::Color(pick) => pick.anchor.clone(),
-            Menu::Library => "material-add".to_owned(),
         };
         let bounds = self.bounds_of(&anchor)?;
-        let position = point(bounds.origin.x, bounds.origin.y + bounds.size.height + px(4.));
 
         let (width, body) = match menu {
             Menu::Scope => (256., self.scope_menu(p, cx)),
-            Menu::Cuts => (320., self.cuts_menu(p, cx)),
+            Menu::Cuts(_) => (320., self.cuts_menu(p, cx)),
             Menu::Updates => (320., self.updates_menu(p, cx)),
             Menu::Compare => (360., self.comparison_menu(p, cx)),
-            Menu::Choice(choice) => (f32::from(bounds.size.width).max(120.), self.choice_menu(choice, p, cx)),
+            Menu::Actions { width, rows, .. } => (width, self.actions_menu(&rows, p, cx)),
+            Menu::Choice(choice) => (f32::from(bounds.size.width).max(144.), self.choice_menu(choice, p, cx)),
             Menu::Color(pick) => (232., self.color_menu(&pick, p, cx)),
-            Menu::Library => (320., self.library_menu(p, cx)),
         };
+        // 触发元素在窗口右侧时按右边缘对齐
+        let left = if bounds.origin.x + px(width) > self.last_size.width - px(24.) {
+            bounds.origin.x + bounds.size.width - px(width)
+        } else {
+            bounds.origin.x
+        };
+        let position = point(left, bounds.origin.y + bounds.size.height + px(6.));
 
         let panel = div()
             .id("menu-panel")
@@ -311,11 +554,17 @@ impl EditingStage {
                     }))
             })
             .when(color, |panel| panel.p_3().gap_3())
-            .rounded(px(20.))
+            .rounded(px(16.))
             .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
             .shadow(p.popover())
             .occlude()
-            .children(body);
+            .children(body)
+            .relative()
+            .with_animation("menu-open", Animation::new(std::time::Duration::from_millis(220)).with_easing(cubic_out), |panel, t| {
+                panel.opacity(t).top(px(-6. * (1. - t)))
+            });
 
         Some(
             deferred(
@@ -377,7 +626,7 @@ impl EditingStage {
 
         menu_row(SharedString::from(format!("scope-{key}")), selected, p)
             .child(div().flex_1().min_w_0().truncate().child(label))
-            .when(selected, |row| row.child(icon("check", 16, p.accent)))
+            .when(selected, |row| row.child(icon("check", 16, p.primary)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.menu = None;
                 this.scroll = point(0., 0.);
@@ -445,7 +694,7 @@ impl EditingStage {
             rows.push(
                 menu_row(SharedString::from(format!("cut-{id}")), selected, p)
                     .child(div().flex_1().min_w_0().truncate().px_1().child(edit.name.clone()))
-                    .when(selected, |row| row.child(icon("check", 16, p.accent)))
+                    .when(selected, |row| row.child(icon("check", 16, p.primary)))
                     .when_some(edit.created_at.filter(|ms| *ms > 0).and_then(cut_time), |row, time| {
                         row.child(div().flex_none().t_caption().text_color(p.tertiary).child(time))
                     })
@@ -507,6 +756,40 @@ impl EditingStage {
         rows
     }
 
+    fn actions_menu(&self, rows: &[Action], p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        rows.iter()
+            .enumerate()
+            .flat_map(|(index, action)| {
+                let pick = action.on_pick.clone();
+                let color = if action.enabled { p.primary } else { p.disabled };
+                let row = div()
+                    .id(SharedString::from(format!("action-{index}")))
+                    .h_flex()
+                    .h(px(36.))
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .rounded(px(10.))
+                    .t_body()
+                    .text_color(color)
+                    .child(icon(action.icon, 20, if action.enabled { p.secondary } else { p.disabled }))
+                    .child(div().flex_1().min_w_0().truncate().child(action.label.clone()))
+                    .when(action.checked == Some(true), |row| row.child(icon("check", 16, p.primary)))
+                    .when(action.enabled, |row| {
+                        row.cursor_pointer().hover(move |style| style.bg(p.surface_hover)).on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.menu = None;
+                                pick(this, window, cx);
+                                cx.notify();
+                            },
+                        ))
+                    });
+
+                [action.apart.then(|| menu_separator(p).into_any_element()), Some(row.into_any_element())].into_iter().flatten()
+            })
+            .collect()
+    }
+
     fn choice_menu(&mut self, choice: Choice, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         choice
             .options
@@ -519,7 +802,7 @@ impl EditingStage {
 
                 menu_row(SharedString::from(format!("choice-{index}")), selected, p)
                     .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-                    .when(selected, |row| row.child(icon("check", 16, p.accent)))
+                    .when(selected, |row| row.child(icon("check", 16, p.primary)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu = None;
                         pick(this, &value, cx);
@@ -540,33 +823,36 @@ impl EditingStage {
         on_pick: impl Fn(&mut EditingStage, &str, &mut Context<EditingStage>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = options.iter().find(|(_, value)| *value == current).map(|(label, _)| label.clone()).unwrap_or_default();
+        self.choice_field(id, options, current, None, true, p, on_pick, cx)
+    }
+
+    /// 下拉：`shown` 代替选中项的名称显示在按钮上
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn choice_field(
+        &self,
+        id: &str,
+        options: Vec<(String, String)>,
+        current: String,
+        shown: Option<String>,
+        filled: bool,
+        p: Palette,
+        on_pick: impl Fn(&mut EditingStage, &str, &mut Context<EditingStage>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label =
+            shown.or_else(|| options.iter().find(|(_, value)| *value == current).map(|(label, _)| label.clone())).unwrap_or_default();
         let anchor = format!("select:{id}");
         let on_pick: PickCallback = Rc::new(on_pick);
         let choice = Choice { anchor: anchor.clone(), options, current, on_pick };
 
         div()
-            .id(SharedString::from(anchor.clone()))
-            .relative()
             .h_flex()
-            .h(px(36.))
-            .w_full()
-            .px_3()
-            .gap_2()
-            .items_center()
-            .justify_between()
-            .rounded(px(12.))
-            .bg(p.surface_hover)
-            .t_body()
-            .text_color(p.primary)
-            .cursor_pointer()
-            .child(div().min_w_0().truncate().child(label))
-            .child(icon("chevron-down", 16, p.secondary))
-            .child(self.measure(&anchor))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.menu = Some(Menu::Choice(choice.clone()));
-                cx.notify();
-            }))
+            .child(drop_button(SharedString::from(anchor.clone()), label, filled, p).max_w_full().child(self.measure(&anchor)).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.menu = Some(Menu::Choice(choice.clone()));
+                    cx.notify();
+                }),
+            ))
             .into_any_element()
     }
 

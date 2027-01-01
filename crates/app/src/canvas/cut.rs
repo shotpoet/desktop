@@ -7,7 +7,7 @@ mod panel;
 use crate::editors::{Settings, Tool};
 use crate::stages::editing::{CutView, EditingStage};
 use crate::store::{CanvasFilm, PreviewEvent};
-use crate::workspace::layout::{CUT_DEFAULT_HEIGHT, CUT_MAX_HEIGHT, CUT_MIN_HEIGHT, Layout};
+use crate::workspace::layout::{CUT_MAX_HEIGHT, CUT_MIN_HEIGHT, Layout};
 use shotpoet_core::agent::{Output, Upload};
 use shotpoet_editor::{Item, Material, MaterialKind};
 
@@ -35,6 +35,8 @@ pub(super) struct Cut {
     preview_playing: bool,
     requested: Option<String>,
     view: CutView,
+    /// 浮层正在淡出
+    leaving: bool,
     height: Option<f32>,
     resize: Option<(f32, f32)>,
     pub(super) closing: bool,
@@ -73,6 +75,39 @@ impl Cut {
                     || stage.store.read(cx).editing.playing
             })
     }
+}
+
+/// 浮层：遮罩盖住画布，剪辑台与窗口边缘相距 12。`shown` 为淡入进度，`active` 为假时不接收指针
+fn cut_overlay(stage: Entity<EditingStage>, shown: f32, active: bool) -> AnyElement {
+    let shade = |alpha: f32| -> Hsla { Rgba { a: alpha, ..rgb(0x000000) }.into() };
+    let shadow = |alpha: f32, y: f32, blur: f32| BoxShadow {
+        color: shade(alpha),
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    };
+
+    div()
+        .id("canvas-cut")
+        .absolute()
+        .inset_0()
+        .opacity(shown)
+        .bg(shade(0.48))
+        .when(active, |overlay| overlay.occlude())
+        .child(
+            div()
+                .absolute()
+                .left(px(12.))
+                .right(px(12.))
+                .top(px(12. + 16. * (1. - shown)))
+                .bottom(px(12. - 16. * (1. - shown)))
+                .rounded(px(20.))
+                .bg(crate::theme::Palette::STUDIO.background)
+                .shadow(vec![shadow(0.3, 0., 1.), shadow(0.05, 1., 2.), shadow(0.05, 4., 8.)])
+                .child(stage),
+        )
+        .into_any_element()
 }
 
 fn same_account(main: &AppStore, cut: &AppStore) -> bool {
@@ -336,8 +371,15 @@ impl Canvas {
         let mut missing = HashSet::new();
         let mut clips = Vec::new();
         let mut titles = HashMap::new();
+        let mut sounds = HashMap::new();
         for n in &self.nodes {
             if let Some(material) = clip(n, &self.video_posters) {
+                if material.kind == MaterialKind::Audio
+                    && let Some(use_for) =
+                        n["generation"]["audio"]["operation"].as_str().or_else(|| n["draft"]["audio"]["operation"].as_str())
+                {
+                    sounds.insert(key(n).to_owned(), use_for.to_owned());
+                }
                 if let Some(title) = edit::custom_title(n).or_else(|| edit::display_name(output(n))).or(material.item.upload.as_deref()) {
                     titles.insert(key(n).to_owned(), title.to_owned());
                 }
@@ -363,6 +405,7 @@ impl Canvas {
         store.update(cx, |store, cx| {
             store.canvas_clips = clips;
             store.canvas_clip_titles = titles;
+            store.canvas_clip_sounds = sounds;
             if let Some(board) = store.board.as_mut() {
                 board.project.name = self.name.clone();
                 board.uploads.retain(|u| !missing.contains(u.output.id.as_str()));
@@ -462,6 +505,7 @@ impl Canvas {
             cx.notify();
         })
         .detach();
+        cx.on_release(|_, cx| crate::theme::set_studio(false, cx)).detach();
         self.cut.stage = Some(stage);
         self.cut.store = Some(store.clone());
         self.sync_clips(cx);
@@ -515,7 +559,11 @@ impl Canvas {
             self.cut.placing = !self.cut.open();
             self.drain_clips(cx);
         } else if !self.cut.open() {
-            self.set_cut_view(CutView::Dock, cx);
+            self.set_cut_view(CutView::Full, cx);
+            if let Some(stage) = &self.cut.stage {
+                let focus = stage.read(cx).focus.clone();
+                focus.focus(window, cx);
+            }
         }
         cx.notify();
     }
@@ -563,12 +611,11 @@ impl Canvas {
             return;
         }
         self.stop_cut_node(cx);
+        // 浮层淡出期间剪辑台保持原来的布局，淡出后再收起
+        self.cut.leaving = self.cut.full() && view == CutView::Closed;
         self.cut.view = view;
-        if let Some(stage) = &self.cut.stage {
-            stage.update(cx, |stage, cx| {
-                stage.cut_view = view;
-                cx.notify();
-            });
+        if !self.cut.leaving {
+            self.show_cut_stage(view, cx);
         }
         if view == CutView::Closed {
             self.cut.resize = None;
@@ -587,6 +634,18 @@ impl Canvas {
             }));
         }
         cx.notify();
+    }
+
+    /// 剪辑台换成 `view` 的布局与色板
+    fn show_cut_stage(&self, view: CutView, cx: &mut Context<Self>) {
+        crate::theme::set_studio(view == CutView::Full, cx);
+        if let Some(stage) = &self.cut.stage {
+            stage.update(cx, |stage, cx| {
+                stage.cut_view = view;
+                stage.preview.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -651,7 +710,7 @@ impl Canvas {
         self.sync_dock_area(window, cx);
     }
 
-    /// 展开剪辑台时画布不参与布局，返回画布后用本轮停靠高度定位方案和成片
+    /// 停靠后用本轮停靠高度定位方案和成片
     pub(super) fn sync_dock_area(&mut self, window: &Window, cx: &App) {
         if self.cut.view == CutView::Dock {
             let available = f32::from(window.viewport_size().height);
@@ -664,15 +723,30 @@ impl Canvas {
         self.cut.height.unwrap_or_else(|| Layout::get(cx).cut_height).clamp(CUT_MIN_HEIGHT, limit)
     }
 
-    pub(super) fn cut_view(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+    /// 剪辑台：盖在画布上的浮层，或停靠在画布下方
+    pub(super) fn cut_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let stage = self.cut.stage.as_ref()?.clone();
+        let full = self.cut.full();
+        let shown = ui::motion::tween(window, "canvas-cut", if full { 1. } else { 0. }, 360, ui::motion::cubic_out);
+        if self.cut.leaving && shown < 0.01 {
+            self.cut.leaving = false;
+            cx.defer_in(window, |this, _, cx| {
+                if !this.cut.open() {
+                    this.show_cut_stage(CutView::Closed, cx);
+                    cx.notify();
+                }
+            });
+            // 剪辑台在下一帧才换成收起的布局，这一帧不参与排版
+            return None;
+        }
+        if full || self.cut.leaving {
+            return Some(cut_overlay(stage, shown, full));
+        }
         if !self.cut.open() {
             return Some(stage.into_any_element());
         }
         let p = cx.theme();
-        let available = f32::from(window.viewport_size().height);
-        let full = self.cut.full();
-        let height = if full { available } else { self.dock_height(available, cx) };
+        let height = self.dock_height(window.viewport_size().height.into(), cx);
         let grip = div()
             .id("resize-cut")
             .group("cut-grip")
@@ -691,10 +765,7 @@ impl Canvas {
                     if e.click_count == 2 {
                         this.cut.resize = None;
                         this.cut.height = None;
-                        if full {
-                            Layout::set_cut_height(CUT_DEFAULT_HEIGHT, cx);
-                        }
-                        this.set_cut_view(if full { CutView::Dock } else { CutView::Full }, cx);
+                        this.set_cut_view(CutView::Full, cx);
                         if let Some(stage) = &this.cut.stage {
                             let focus = stage.read(cx).focus.clone();
                             focus.focus(window, cx);
@@ -705,16 +776,20 @@ impl Canvas {
                     }
                 }),
             );
-        let dock = div()
-            .id("canvas-cut")
-            .v_flex()
-            .relative()
-            .w_full()
-            .bg(p.surface)
-            .occlude()
-            .when(full, |d| d.flex_1().min_h_0())
-            .when(!full, |d| d.h(px(height)).flex_none());
-        Some(dock.child(grip).child(div().flex_1().min_h_0().relative().child(stage)).into_any_element())
+        Some(
+            div()
+                .id("canvas-cut")
+                .v_flex()
+                .relative()
+                .w_full()
+                .h(px(height))
+                .flex_none()
+                .bg(p.surface)
+                .occlude()
+                .child(grip)
+                .child(div().flex_1().min_h_0().relative().child(stage))
+                .into_any_element(),
+        )
     }
 
     fn finish_cut_resize(&mut self, cx: &mut Context<Self>) {
@@ -736,12 +811,6 @@ impl Canvas {
                 .cursor_row_resize()
                 .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, window, cx| {
                     let dy = f32::from(e.position.y) - y;
-                    if this.cut.full() {
-                        if dy < 8. {
-                            return;
-                        }
-                        this.set_cut_view(CutView::Dock, cx);
-                    }
                     let limit = (f32::from(window.viewport_size().height) - chrome::TITLE_BAR - 160.).clamp(CUT_MIN_HEIGHT, CUT_MAX_HEIGHT);
                     this.cut.height = Some((height - dy).round().clamp(CUT_MIN_HEIGHT, limit));
                     cx.notify();

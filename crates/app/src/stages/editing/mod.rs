@@ -1,8 +1,12 @@
 //! 剪辑阶段：剪辑台（顶栏、素材栏、预览、属性面板与多轨时间轴）。
-//! 视图是一个实体，各部分的渲染与交互写在同目录的文件里：`timeline`（时间轴）、`material`（素材栏）、`inspector`（属性面板）、`panels`（效果页与文字页）、
-//! `media`（素材探测、缩略图与波形）、`widgets`（基础部件）、`bar`（顶栏与弹层）
+//! 视图是一个实体，各部分的渲染与交互写在同目录的文件里：`timeline`（时间轴）、`material`（素材面板）、`inspector`（片段属性）、`draft`（草稿参数）、
+//! `panels`（文本页与字幕页）、`effects`（转场、特效与调节页）、`media`（素材探测、缩略图与波形）、`widgets`（基础部件）、`bar`（顶栏与弹层）
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
@@ -13,12 +17,12 @@ use shotpoet_editor::{Layout, Timeline, TrackKind};
 use crate::i18n::t;
 use crate::store::editing::FPS;
 use crate::store::{AppStore, PreviewEvent};
-use crate::theme::{Palette, ThemeExt, Typography};
-use crate::ui::icon;
+use crate::theme::{Palette, ThemeExt, Typography, scoped};
 
 mod bar;
 mod color;
 mod cut;
+mod draft;
 mod effects;
 pub(crate) mod erase;
 mod external;
@@ -39,6 +43,7 @@ mod inspector;
 mod material;
 mod media;
 mod panels;
+mod player;
 pub mod preview;
 mod timeline;
 mod widgets;
@@ -46,41 +51,68 @@ mod widgets;
 pub(crate) use cut::RATIOS;
 use export::{ExportDialog, ExportDialogEvent};
 use export_versions::VersionMenu;
-use material::MaterialDrag;
+use material::{MaterialDrag, MaterialSort};
 use preview::{PreviewView, PreviewViewEvent};
 pub(crate) use rough::RoughDialog;
 use timeline::{ClipDrag, Marquee, TrimDrag};
-use widgets::SliderTarget;
+use widgets::{NumberEdit, SliderTarget};
 
-/// 时间轴的尺寸：时间尺高、轨道间距、轨道左端留白、时间线末尾的空白与轨道头宽
-pub const RULER: f32 = 28.;
-pub const LANE_GAP: f32 = 4.;
+/// 时间轴的尺寸：时间尺高、轨道间的分隔线、轨道左端留白、时间线末尾的空白与轨道头宽
+pub const RULER: f32 = 32.;
+pub const LANE_GAP: f32 = 1.;
 pub const INSET: f32 = 16.;
-pub const TAIL: f32 = 96.;
-pub const HEADER: f32 = 104.;
+pub const TAIL: f32 = 48.;
+pub const HEADER: f32 = 139.;
+/// 各面板之间的间隔，以及与外框的距离
+pub const GAP: f32 = 8.;
 
 /// 拖动中的操作：鼠标在窗口里的移动与松开交给它处理
 pub enum Gesture {
     Slider(SliderTarget),
+    /// 在数值框上左右拖动：每 1 像素一级，没有移动时松开后开始输入
+    Number {
+        target: SliderTarget,
+        factor: f64,
+        origin: f32,
+        start: f64,
+        moved: bool,
+    },
     Scrub,
     Clip(ClipDrag),
     Trim(TrimDrag),
     Marquee(Marquee),
-    Splitter { origin: f32, start: f32 },
+    Splitter {
+        origin: f32,
+        start: f32,
+    },
+    /// 拖动时间轴的横向滚动条：指针移动 1 像素，内容移动 `factor` 像素
+    Scrollbar {
+        origin: f32,
+        start: f32,
+        factor: f32,
+    },
     Material(Box<MaterialDrag>),
-    Color { hue: bool },
+    Color {
+        hue: bool,
+    },
 }
 
 /// 弹出的菜单
 #[derive(Clone)]
 pub enum Menu {
     Scope,
-    Cuts,
+    /// 方案菜单，参数为触发处的量取键
+    Cuts(&'static str),
     Updates,
     Compare,
+    /// 一组操作
+    Actions {
+        anchor: String,
+        width: f32,
+        rows: Rc<Vec<bar::Action>>,
+    },
     Choice(Choice),
     Color(color::ColorPick),
-    Library,
 }
 
 /// 选中某一项后的回调：参数为选项的值
@@ -101,12 +133,35 @@ pub enum Dialog {
     Transcribe,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// 素材面板的页签
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MaterialTab {
     Media,
     Audio,
-    Effects,
     Text,
+    Subtitle,
+    Transition,
+    Effect,
+    Adjust,
+}
+
+/// 参数面板里片段属性的页签
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PropTab {
+    Text,
+    Picture,
+    Audio,
+    Speed,
+    Motion,
+    Adjust,
+}
+
+/// 画面页的分段
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Basic,
+    Mask,
+    Cutout,
 }
 
 pub(crate) struct CutRename {
@@ -136,6 +191,24 @@ pub struct EditingStage {
     /// 文字输入框的内容正由界面写入，不当作用户的修改
     pub(crate) text_syncing: bool,
     pub(crate) tab: MaterialTab,
+    /// 各页签选中的分栏
+    pub(crate) sides: HashMap<MaterialTab, usize>,
+    pub(crate) search: Entity<InputState>,
+    pub(crate) sort: MaterialSort,
+    /// 素材按列表显示
+    pub(crate) listing: bool,
+    /// 资源库已列出的数量
+    pub(crate) listed: usize,
+    pub(crate) prop: PropTab,
+    pub(crate) look: Look,
+    /// 属性分组的折叠状态，没有记录的为展开
+    pub(crate) folds: HashMap<&'static str, bool>,
+    /// 正在输入的数值框
+    pub(crate) number: Option<NumberEdit>,
+    pub(crate) number_input: Entity<InputState>,
+    /// 草稿参数处于修改状态
+    pub(crate) drafting: bool,
+    pub(crate) fullscreen: bool,
     pub(crate) place: shotpoet_editor::TransitionPlace,
     pub(crate) all_joins: bool,
     /// 时间轴的滚动位置与高度
@@ -190,7 +263,12 @@ impl EditingStage {
         let text_input = cx.new(|cx| TextareaState::new(window, cx).placeholder(t("agent.editing.textDefault")));
 
         cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::PressEnter { .. } | InputEvent::Blur => this.finish_rename(Some(event), cx),
+            InputEvent::PressEnter { .. } => {
+                this.finish_rename(Some(event), cx);
+                this.drafting = false;
+            }
+            InputEvent::Blur => this.finish_rename(Some(event), cx),
+            InputEvent::Focus if this.drafting && this.renaming.is_none() => this.start_draft_name(cx),
             _ => {}
         })
         .detach();
@@ -199,6 +277,16 @@ impl EditingStage {
             if matches!(event, InputEvent::Change) && !this.text_syncing {
                 let value = input.read(cx).value().to_string();
                 this.edit_text_content(value, cx);
+            }
+        })
+        .detach();
+
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("desktop.cut.search")));
+
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.reset_listing();
+                cx.notify();
             }
         })
         .detach();
@@ -275,6 +363,18 @@ impl EditingStage {
             text_for: None,
             text_syncing: false,
             tab: MaterialTab::Media,
+            sides: HashMap::new(),
+            search,
+            sort: MaterialSort::Newest,
+            listing: false,
+            listed: material::PAGE,
+            prop: PropTab::Picture,
+            look: Look::Basic,
+            folds: HashMap::new(),
+            number: None,
+            number_input: Self::number_input(window, cx),
+            drafting: false,
+            fullscreen: false,
             place: shotpoet_editor::TransitionPlace::Join,
             all_joins: false,
             scroll: point(0., 0.),
@@ -484,6 +584,12 @@ impl EditingStage {
             return;
         }
 
+        if event.keystroke.key == "escape" && self.preview.read(cx).fullscreen() {
+            self.preview.update(cx, |preview, cx| preview.toggle_fullscreen(window, cx));
+            cx.stop_propagation();
+            return;
+        }
+
         if event.keystroke.key == "escape"
             && self.cut_view == CutView::Full
             && self.export_dialog.is_none()
@@ -491,7 +597,7 @@ impl EditingStage {
             && self.erase.is_none()
             && self.gesture.is_none()
         {
-            cx.emit(CutView::Dock);
+            cx.emit(CutView::Closed);
             cx.stop_propagation();
             return;
         }
@@ -536,6 +642,9 @@ impl EditingStage {
         } else if key == "s" {
             handled(cx);
             store.update(cx, |store, cx| store.split_at_playhead(cx));
+        } else if key == "m" {
+            handled(cx);
+            store.update(cx, |store, cx| store.toggle_bookmark(cx));
         } else if key == "delete" || key == "backspace" {
             if store.read(cx).editing.selected.is_empty() {
                 return;
@@ -614,11 +723,16 @@ impl EditingStage {
     fn drag_to(&mut self, position: Point<Pixels>, modifiers: Modifiers, cx: &mut Context<Self>) {
         match self.gesture.as_ref() {
             Some(Gesture::Slider(_)) => self.slider_move(position, cx),
+            Some(Gesture::Number { .. }) => self.number_move(position, cx),
             Some(Gesture::Scrub) => self.scrub_to(position, cx),
             Some(Gesture::Clip(_)) => self.clip_move(position, modifiers, cx),
             Some(Gesture::Trim(_)) => self.trim_move(position, cx),
             Some(Gesture::Marquee(_)) => self.marquee_move(position, cx),
             Some(Gesture::Splitter { .. }) => self.splitter_move(position, cx),
+            Some(Gesture::Scrollbar { origin, start, factor }) => {
+                self.scroll.x = (start + (f32::from(position.x) - origin) * factor).max(0.);
+                cx.notify();
+            }
             Some(Gesture::Material(_)) => self.material_move(position, cx),
             Some(Gesture::Color { hue }) => self.color_move(*hue, position, cx),
             None => {}
@@ -631,6 +745,7 @@ impl EditingStage {
         self.edge_task = None;
 
         match gesture {
+            Gesture::Number { target, factor, start, moved: false, .. } if !cancel => self.edit_number(target, factor, start, window, cx),
             Gesture::Clip(drag) => self.clip_end(drag, cancel, cx),
             Gesture::Trim(_) => {
                 self.trimming = None;
@@ -640,7 +755,6 @@ impl EditingStage {
             _ => {}
         }
 
-        let _ = window;
         cx.notify();
     }
 
@@ -653,23 +767,37 @@ impl EditingStage {
     }
 
     fn slider_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(Gesture::Slider((key, min, max, step, apply, mode))) = self.gesture.as_ref() else { return };
-        let (key, min, max, step, apply, mode) = (key.clone(), *min, *max, *step, apply.clone(), *mode);
-        let Some(bounds) = self.bounds_of(&key) else { return };
+        let Some(Gesture::Slider(target)) = self.gesture.as_ref() else { return };
+        let target = target.clone();
+        let Some(bounds) = self.bounds_of(&target.key) else { return };
 
         let width = f32::from(bounds.size.width).max(1.0);
         let x = f32::from(position.x - bounds.origin.x);
-        let fraction =
-            if mode == 0 { (x - 24.0) / (width - 32.0).max(1.0) } else { (x - 6.0) / (width - 12.0).max(1.0) }.clamp(0.0, 1.0) as f64;
-        let mut value = min + (max - min) * fraction;
+        let fraction = ((x - 6.0) / (width - 12.0).max(1.0)).clamp(0.0, 1.0) as f64;
 
-        if step > 0.0 {
-            value = (value / step).round() * step;
+        self.set_value(&target, target.min + (target.max - target.min) * fraction, cx);
+    }
+
+    /// 在数值框上拖动：移动超过 3 像素后开始调整
+    fn number_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(Gesture::Number { target, origin, start, moved, .. }) = self.gesture.as_mut() else { return };
+        let delta = f32::from(position.x) - *origin;
+
+        if !*moved && delta.abs() <= 3.0 {
+            return;
         }
 
-        let value = value.clamp(min, max);
+        *moved = true;
+        let (target, value) = (target.clone(), *start + f64::from(delta) * target.step);
 
-        apply(self, value, cx);
+        self.set_value(&target, value, cx);
+    }
+
+    /// 按步长取整并限制在范围内后写入
+    fn set_value(&mut self, target: &SliderTarget, value: f64, cx: &mut Context<Self>) {
+        let value = if target.step > 0.0 { (value / target.step).round() * target.step } else { value };
+
+        (target.apply)(self, value.clamp(target.min, target.max), cx);
     }
 
     // —— 分隔条 ——
@@ -677,7 +805,7 @@ impl EditingStage {
     fn splitter_move(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(Gesture::Splitter { origin, start }) = self.gesture.as_ref() else { return };
         let total = self.bounds_of("body").map_or(600.0, |bounds| f32::from(bounds.size.height));
-        let next = (start - (f32::from(position.y) - origin)).clamp(160.0, (total - 240.0).max(160.0));
+        let next = (start - (f32::from(position.y) - origin)).clamp(180.0, (total - UPPER).max(180.0));
 
         self.timeline_height = Some(next.round());
         cx.notify();
@@ -714,22 +842,26 @@ impl EditingStage {
         });
     }
 
-    /// 轨道类型的图标
-    pub fn track_icon(kind: TrackKind) -> &'static str {
-        match kind {
-            TrackKind::Video => "type-video",
-            TrackKind::Audio => "music",
-            TrackKind::Text => "text",
-        }
+    /// 剪辑台的色板：浮层与深色主题为剪辑台的深色板，其余为当前主题
+    fn palette(&self, cx: &App) -> Palette {
+        let p = cx.theme();
+
+        if self.cut_view == CutView::Full || p.dark { Palette::STUDIO } else { p }
+    }
+
+    /// 时间线用到的素材：资源库文件与段落视频的标识
+    fn used_files(timeline: &Timeline) -> HashSet<String> {
+        timeline.tracks.iter().flat_map(|track| &track.items).flat_map(|item| [item.upload.clone(), item.media.clone()]).flatten().collect()
     }
 }
 
 impl Render for EditingStage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = cx.theme();
+        let p = self.palette(cx);
         if self.cut_view == CutView::Closed && self.store.read(cx).canvas_board.is_some() {
-            return div().id("canvas-editor-status").v_flex().flex_none().children(self.transfer_status(p, cx));
+            return scoped(p, div().id("canvas-editor-status").v_flex().flex_none().children(self.transfer_status(p, cx)));
         }
+        self.fullscreen = window.is_fullscreen();
         let loaded = self.store.read(cx).board.is_some();
 
         self.last_size = window.viewport_size();
@@ -799,7 +931,7 @@ impl Render for EditingStage {
                 }))
         });
 
-        stage
+        let stage = stage
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.on_key(event, window, cx)))
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                 window.focus(&this.focus, cx);
@@ -833,7 +965,9 @@ impl Render for EditingStage {
             .children(self.erase_view(cx))
             .children(self.export_dialog.clone())
             .children(ghost)
-            .child(self.measure("editing-root"))
+            .child(self.measure("editing-root"));
+
+        scoped(p, stage)
     }
 }
 
@@ -903,12 +1037,12 @@ impl EditingStage {
                             .px(px(12.))
                             .gap_2()
                             .items_center()
-                            .rounded(px(10.))
+                            .rounded(px(8.))
                             .bg(p.primary)
                             .text_color(p.inverse)
                             .t_body_strong()
                             .cursor_pointer()
-                            .child(icon("plus", 20, p.inverse))
+                            .child(crate::ui::icon("plus", 20, p.inverse))
                             .child(t("agent.editing.newCollection"))
                             .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.create_cut(None, None, cx)))),
                     ),
@@ -918,18 +1052,14 @@ impl EditingStage {
         }
 
         let (timeline, layout) = self.snapshot(cx);
-        let body_height =
-            self.bounds_of("body").map_or(f32::from(window.viewport_size().height) - 104.0, |bounds| f32::from(bounds.size.height) + 52.0);
-        let panel = timeline::panel_height(&timeline);
-        let height = self.timeline_height.unwrap_or_else(|| (panel + 16.0).clamp(248.0, (body_height - 52.0 - 280.0 - 16.0).max(248.0)));
-        let preview = self.preview_pane();
         self.measure_clips(&timeline, cx);
         self.sync_preview(&timeline, cx);
         if self.cut_view == CutView::Dock {
             let root = self.bounds_of("editing-root");
-            let height = root.map_or(260., |b| f32::from(b.size.height) - 52.);
+            let height = root.map_or(260., |b| f32::from(b.size.height) - 52. - GAP);
             let width = root.map_or(f32::from(self.last_size.width), |b| f32::from(b.size.width));
             let timeline_view = self.render_timeline(p, &timeline, &layout, height.max(150.), window, cx);
+            let player = self.small_player(p, &layout, cx);
             return div()
                 .id("canvas-docked")
                 .v_flex()
@@ -940,60 +1070,80 @@ impl EditingStage {
                         .h_flex()
                         .flex_1()
                         .min_h_0()
-                        .child(div().w(px((width * 0.29).clamp(168., 440.))).flex_none().h_full().p(px(8.)).child(preview))
-                        .child(div().flex_1().min_w_0().h_full().overflow_hidden().child(timeline_view)),
+                        .gap(px(GAP))
+                        .px(px(GAP))
+                        .pb(px(GAP))
+                        .child(div().w(px((width * 0.29).clamp(168., 440.))).flex_none().h_full().child(player))
+                        .child(panel(p).flex_1().min_w_0().h_full().rounded(px(12.)).child(timeline_view)),
                 )
                 .child(self.measure("body"))
                 .into_any_element();
         }
-        let material = self.render_material_panel(p, window, cx);
+        let (width, total) = self.bounds_of("body").map_or_else(
+            || (f32::from(self.last_size.width) - 24., f32::from(self.last_size.height) - 88.),
+            |body| (f32::from(body.size.width), f32::from(body.size.height)),
+        );
+        // 默认高度为主体的四成
+        let height = self.timeline_height.unwrap_or((total * 0.4).round()).clamp(180., (total - UPPER).max(180.));
+        let side = (width * 0.316).round().clamp(300., 447.);
+        let material = self.render_material_panel(side, p, window, cx);
+        let player = self.player(p, &timeline, &layout, cx);
         let inspector = self.render_inspector(p, &timeline, &layout, window, cx);
         let timeline_view = self.render_timeline(p, &timeline, &layout, height, window, cx);
 
         div()
-            .id("editing-body")
-            .relative()
+            .id("editing-page")
             .v_flex()
             .size_full()
+            .rounded(px(20.))
+            .bg(p.background)
             .child(bar)
             .child(
                 div()
-                    .h_flex()
+                    .id("editing-body")
+                    .relative()
+                    .v_flex()
                     .flex_1()
                     .min_h_0()
-                    .pt_4()
-                    .child(material)
-                    .child(div().flex_1().min_w_0().h_full().px_4().child(preview))
-                    .child(inspector),
-            )
-            .child(
-                div()
-                    .id("timeline-splitter")
-                    .h(px(16.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_row_resize()
-                    .group("splitter")
+                    .child(div().h_flex().flex_1().min_h_0().gap(px(GAP)).px(px(GAP)).child(material).child(player).child(inspector))
                     .child(
                         div()
-                            .h(px(4.))
-                            .w(px(40.))
-                            .rounded_full()
-                            .bg(p.alpha2)
-                            .group_hover("splitter", move |style| style.bg(p.border_strong)),
+                            .id("timeline-splitter")
+                            .h(px(GAP))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_row_resize()
+                            .group("splitter")
+                            .child(
+                                div().h(px(3.)).w(px(40.)).rounded_full().group_hover("splitter", move |style| style.bg(p.border_strong)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    this.gesture = Some(Gesture::Splitter { origin: f32::from(event.position.y), start: height });
+                                    cx.notify();
+                                }),
+                            ),
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            this.gesture = Some(Gesture::Splitter { origin: f32::from(event.position.y), start: height });
-                            cx.notify();
-                        }),
-                    ),
+                    .child(
+                        div()
+                            .flex_none()
+                            .pl(px(GAP))
+                            .h(px(height))
+                            .child(panel(p).size_full().rounded_tl(px(16.)).rounded_bl(px(12.)).rounded_br(px(20.)).child(timeline_view)),
+                    )
+                    .child(self.measure("body")),
             )
-            .child(div().flex_none().px_4().pb_4().h(px(height + 16.)).child(timeline_view))
-            .child(self.measure("body"))
             .into_any_element()
     }
+}
+
+/// 时间轴以外的区域至少保留的高度
+const UPPER: f32 = 308.;
+
+/// 剪辑台的面板：`surface` 底加 1px 描边
+pub(crate) fn panel(p: Palette) -> Div {
+    div().relative().overflow_hidden().bg(p.surface).border_1().border_color(p.border)
 }

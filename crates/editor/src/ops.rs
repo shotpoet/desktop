@@ -1,6 +1,6 @@
 //! 时间线的结构编辑：新建、查找、删除、分割、复制与移动；输入不可变，返回新的 `Timeline`
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rand::Rng as _;
 
@@ -260,10 +260,74 @@ pub fn move_item(timeline: &Timeline, key: &str, start: f64, target: Option<usiz
     Some(next)
 }
 
+/// 主轨片段移动后，起点落在它上面的其他轨道片段跟着移动同样的距离。`base` 为这一步改动之前的时间线，
+/// `current` 为改动写入前的时间线：起点与两者都不同的片段由用户移动过，保持原位；盖住整个下一片段的长片段（如配乐）不移动。
+/// 移动后与前一片段重叠时排到前一片段之后
+pub fn follow_main<'a>(
+    base: &Timeline,
+    current: &Timeline,
+    mut next: Timeline,
+    resolve: impl Fn(&Item) -> Option<&'a SourceInfo>,
+) -> Timeline {
+    let before = layout_timeline(base, &resolve);
+    let after = layout_timeline(&next, &resolve);
+    let Some(main) = base.tracks.iter().find(|track| track.is_main()) else { return next };
+    let anchors: Vec<(&str, Placement)> =
+        main.items.iter().filter_map(|item| Some((item.key.as_str(), *before.placements.get(&item.key)?))).collect();
+    let starts = |timeline: &Timeline| -> HashMap<String, f64> {
+        let others = timeline.tracks.iter().filter(|track| !track.is_main());
+
+        others.flat_map(|track| &track.items).map(|item| (item.key.clone(), item.start.unwrap_or(0.0))).collect()
+    };
+    let (origin, latest) = (starts(base), starts(current));
+
+    for track in next.tracks.iter_mut().filter(|track| !track.is_main() && !track.locked.unwrap_or(false)) {
+        let mut moved = false;
+
+        for item in &mut track.items {
+            let (Some(&from), Some(&last)) = (origin.get(&item.key), latest.get(&item.key)) else { continue };
+            let start = item.start.unwrap_or(0.0);
+
+            if !same_time(start, from) && !same_time(start, last) {
+                continue;
+            }
+
+            let Some(at) = anchors.iter().rposition(|(_, place)| from >= place.start - 1e-3) else { continue };
+            let (key, place) = anchors[at];
+            let length = before.placements.get(&item.key).map_or(0.0, |place| place.length);
+            let covers = anchors.get(at + 1).is_some_and(|(_, next)| from + length >= next.start + next.length - 1e-3);
+            let target = match after.placements.get(key) {
+                Some(moved) if !covers && from < place.start + place.length => (from + moved.start - place.start).max(0.0),
+                _ => from,
+            };
+
+            if !same_time(target, start) {
+                item.start = Some(round3(target));
+                moved = true;
+            }
+        }
+
+        if !moved {
+            continue;
+        }
+
+        *track = sort_track(track.clone());
+
+        let mut end = 0.0_f64;
+
+        for item in &mut track.items {
+            let start = item.start.unwrap_or(0.0).max(end);
+
+            item.start = Some(round3(start));
+            end = start + after.placements.get(&item.key).map_or(0.0, |place| place.length);
+        }
+    }
+
+    next
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
     use crate::layout::SourceInfo;
     use crate::model::{Ease, TrackKind, Transition, TransitionKind};

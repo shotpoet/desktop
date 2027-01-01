@@ -6,7 +6,7 @@ use super::*;
 use crate::i18n::t_with;
 use crate::store::editing::{SaveIssue, edit_id};
 use crate::store::{EditFormat, edit_format};
-use crate::ui::{button, dialog};
+use crate::ui::{button, dialog, icon};
 use shotpoet_core::agent::Workspace;
 use shotpoet_editor::{Material, MaterialKind, source_span, speed_of};
 
@@ -56,7 +56,7 @@ impl AppStore {
         changes
     }
 
-    fn replacement_ready(&self, clip: &Material) -> bool {
+    pub(super) fn replacement_ready(&self, clip: &Material) -> bool {
         (clip.kind == MaterialKind::Image || clip.seconds > 0.)
             && self.board.as_ref().is_some_and(|board| board.source_of(&clip.item).is_some())
     }
@@ -96,7 +96,7 @@ impl AppStore {
 }
 
 impl EditingStage {
-    fn cut_status(&self, timeline: &Timeline, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn cut_status(&self, timeline: &Timeline, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
         let store = self.store.read(cx);
         if !store.editing.cuts_ready {
             return None;
@@ -297,13 +297,7 @@ impl EditingStage {
         let ratio_label = store.board.as_ref().map(|b| store.cut_format(b, "", &timeline).ratio_label).unwrap_or_default();
         let mut ratios = vec![(format!("{} · {ratio_label}", t("canvas.cut.ratioFollow")), String::new())];
         ratios.extend(RATIOS.into_iter().map(|s| (s.into(), s.into())));
-        let full = self.cut_view == CutView::Full;
-        let toggle = if full { CutView::Dock } else { CutView::Full };
-        let mut bar = div().h_flex().h(px(52.)).flex_none().px(px(12.)).gap(px(8.)).items_center().border_b_1().border_color(p.alpha2);
-        if full {
-            bar = bar.child(crate::workspace::chrome::traffic_lights());
-        }
-        bar = bar.child(icon("agent-editing", 18, p.secondary)).children(cuts);
+        let mut bar = div().h_flex().h(px(52.)).flex_none().px(px(12.)).gap(px(8.)).items_center().children(cuts);
         if ready {
             let ratio_width = if !local && self.compact_cut_tools() { 152. } else { 208. };
             bar = bar
@@ -323,9 +317,6 @@ impl EditingStage {
                 )))
                 .when(!local, |bar| bar.child(self.rough_button(p, cx)).children(self.compare_button(p, cx)));
         }
-        if full && ready && !local {
-            bar = bar.children(self.erase_button(p, cx));
-        }
         if count > 0 {
             let label = t_with("canvas.cut.updates", &[("count", count.to_string())]);
             bar = bar.child(
@@ -340,7 +331,7 @@ impl EditingStage {
             );
         }
         let bar = bar
-            .child(div().flex_1().h_full().when(full, |d| d.window_control_area(WindowControlArea::Drag)))
+            .child(div().flex_1())
             .when(ready && !local, |d| {
                 d.child(tool_button("cut-show", "nav-canvas", t("canvas.cut.showNode"), None, false, false, p).on_click(cx.listener(
                     |this, _, _, cx| {
@@ -351,26 +342,16 @@ impl EditingStage {
                 )))
             })
             .child(export)
-            .child(
-                tool_button(
-                    "cut-mode",
-                    if full { "fullscreen-exit" } else { "fullscreen" },
-                    t(if full { "canvas.cut.dock" } else { "canvas.cut.expand" }),
-                    None,
-                    false,
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
+            .child(tool_button("cut-mode", "expand-line", t("canvas.cut.expand"), None, false, false, p).on_click(cx.listener(
+                |this, _, window, cx| {
                     this.focus.focus(window, cx);
-                    cx.emit(toggle);
-                })),
-            )
+                    cx.emit(CutView::Full);
+                },
+            )))
             .child(
                 tool_button("cut-close", "chevron-down", t("canvas.cut.close"), None, false, false, p)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CutView::Closed))),
-            )
-            .when(full, |d| d.child(crate::workspace::chrome::window_controls()));
+            );
         div().v_flex().flex_none().child(bar).children(status).into_any_element()
     }
 }

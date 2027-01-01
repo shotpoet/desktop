@@ -9,14 +9,15 @@ use std::time::Instant;
 use shotpoet_core::agent::{EditCreate, EditPlan, SaveEditError, TranscriptionQuote};
 use shotpoet_editor::{
     DropTarget, Edit, Effect, Item, Layout, Material, MaterialKind, Opening, SourceKind, TextPresetKey, Timeline, Track, TrackKind,
-    TransitionKind, TransitionPlace, apply_transition, duplicate_item, edit_fx, empty_timeline, layout_timeline, main_track, new_key,
-    place_in, remove_items, split_item,
+    TransitionKind, TransitionPlace, apply_transition, duplicate_item, edit_fx, empty_timeline, follow_main, layout_timeline, main_track,
+    new_key, place_in, remove_items, split_item,
 };
 use shotpoet_engine::{Pack, PackKind};
 
 use super::*;
 use crate::i18n::{t, t_with, translate_server};
 
+mod bookmarks;
 mod canvas;
 mod chosen;
 mod erase;
@@ -102,6 +103,10 @@ pub struct EditingState {
     pub zoom: f64,
     pub auto_zoom: bool,
     pub snapping: bool,
+    /// 主轨片段移动时，落在它上面的叠加、字幕与音频一起移动
+    pub linked: bool,
+    /// 各方案时间线上的书签（秒），只存在本机
+    pub(super) bookmarks: HashMap<String, Vec<f64>>,
     pub playhead: f64,
     pub playing: bool,
     /// 预览里选中播放的成片版本，`None` 为剪辑预览
@@ -134,6 +139,23 @@ pub struct EditingState {
     pub uploading: usize,
 }
 
+/// 主轨的片段、次序或时长有没有变化
+fn main_moved(before: &Timeline, after: &Timeline) -> bool {
+    let key = |timeline: &Timeline| {
+        timeline.main_track().map(|track| {
+            let items = track.items.iter();
+
+            items
+                .map(|item| {
+                    (item.key.clone(), item.source_in, item.source_out, item.duration, item.speed, item.transition, item.fx.clone())
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+
+    key(before) != key(after)
+}
+
 impl EditingState {
     pub(crate) fn save_retrying(&self) -> bool {
         !self.cuts.blocked.is_empty() || self.savers.values().any(|s| s.failures != 0)
@@ -150,6 +172,8 @@ impl Default for EditingState {
             zoom: DEFAULT_ZOOM,
             auto_zoom: true,
             snapping: true,
+            linked: true,
+            bookmarks: HashMap::new(),
             playhead: 0.0,
             playing: false,
             version: None,
@@ -181,7 +205,7 @@ impl Default for EditingState {
 
 /// 时间轴的缩放范围与默认值：每秒的像素数
 pub const ZOOM_RANGE: (f64, f64) = (4.0, 400.0);
-pub const DEFAULT_ZOOM: f64 = 46.0;
+pub const DEFAULT_ZOOM: f64 = 54.0;
 /// 入点出点、逐帧与分割按 24 帧对齐
 pub const FPS: f64 = 24.0;
 
@@ -360,6 +384,14 @@ impl AppStore {
         history.future.clear();
         history.tag = tag;
         history.at = now;
+
+        let timeline = if self.editing.linked && main_moved(&edit.timeline, &timeline) {
+            let base = history.past.last().unwrap_or(&edit.timeline);
+
+            follow_main(base, &edit.timeline, timeline, |item| self.sources.get(&item.key))
+        } else {
+            timeline
+        };
 
         self.editing.version = None;
         self.apply_timeline(&id, timeline, cx);

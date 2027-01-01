@@ -755,10 +755,10 @@ impl Render for Canvas {
                 .when(self.failed, |d| {
                     d.child(button::outline("board-retry", t("common.retry")).on_click(cx.listener(|this, _, _, cx| this.retry_board(cx))))
                 });
-        } else if self.storyboard_active() && !self.studio.editing() && !self.cut.full() {
+        } else if self.storyboard_active() && !self.studio.editing() {
             area = area.child(self.storyboard(window, cx));
             area = self.overlays(area, gallery.is_none(), p, window, cx);
-        } else if !self.studio.editing() && !self.cut.full() {
+        } else if !self.studio.editing() {
             controls_visible = true;
             self.load_video_poster(cx);
             self.glide_tidied(window, cx);
@@ -968,9 +968,7 @@ impl Render for Canvas {
                     cx.notify();
                 }
             }))
-            .when(!self.cut.full() && !self.studio.editing(), |d| {
-                d.child(self.topbar(window, cx)).child(content.child(area).children(beside))
-            })
+            .when(!self.studio.editing(), |d| d.child(self.topbar(window, cx)).child(content.child(area).children(beside)))
             .when(!self.studio.editing(), |d| d.children(self.cut_view(window, cx)).children(self.resize_cut(cx)))
             .children(self.resize_chat(cx))
             .children(self.photo_view(window, cx))

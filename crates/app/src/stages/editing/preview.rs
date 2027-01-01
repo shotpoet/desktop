@@ -1,5 +1,5 @@
 //! 剪辑预览：剪辑引擎按时间线合成画面与声音，画面转成图片显示；
-//! 控制条为当前时间与总时长、播放键、实际大小与全屏；选中的画面或文字有描边框，可拖动移动、缩放与旋转
+//! 选中的画面或文字有描边框，可拖动移动、缩放与旋转；全屏时带时间、播放键与退出按钮
 
 use std::{
     cell::Cell,
@@ -25,7 +25,7 @@ use smallvec::smallvec;
 
 use crate::i18n::t;
 use crate::store::{Analysis, AppStore, Material, PreviewEvent, PreviewState, has_generated, material_of};
-use crate::theme::{ThemeExt, Typography};
+use crate::theme::{Palette, ThemeExt, Typography};
 use crate::ui::{ai_label, icon};
 
 /// 画布长边的档位：按显示尺寸选最接近的一档，显示尺寸变化不大时不重新打开预览
@@ -1019,25 +1019,7 @@ fn set_value(item: &mut Item, prop: &str, local: f64, value: f64) {
     }
 }
 
-/// 控制条上的 36 图标按钮：圆角 10、图标 20，悬停与按下为 `alpha1` 底
-fn control_button(id: &'static str, name: &'static str, label: String, pressed: bool, p: crate::theme::Palette) -> Stateful<Div> {
-    div()
-        .id(id)
-        .size(px(36.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(10.))
-        .cursor_pointer()
-        .when(pressed, |button| button.bg(p.alpha1))
-        .hover(|style| style.bg(p.alpha1))
-        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx))
-        .child(icon(name, 20, if pressed { p.primary } else { p.secondary }))
-}
-
 impl PreviewView {
-    /// 预览区域：画面与控制条；`fullscreen` 时铺满窗口
     /// 记录画面区域的尺寸，首次得到尺寸时打开预览
     fn measure_area(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
@@ -1191,6 +1173,27 @@ impl PreviewView {
             .into_any_element()
     }
 
+    /// 按素材的实际像素显示，或缩放到放得下
+    pub(crate) fn actual(&self) -> bool {
+        self.actual
+    }
+
+    pub(crate) fn set_actual(&mut self, actual: bool, cx: &mut Context<Self>) {
+        self.actual = actual;
+        cx.notify();
+    }
+
+    pub(crate) fn fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
+    pub(crate) fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.fullscreen = !self.fullscreen;
+        window.toggle_fullscreen();
+        cx.notify();
+    }
+
+    /// 画面区域，全屏时下方带控制条
     fn content(&mut self, cx: &mut Context<Self>, fullscreen: bool) -> Div {
         let p = cx.theme();
         let (fit_w, fit_h) = self.fit_box();
@@ -1207,9 +1210,8 @@ impl PreviewView {
         let placed = selection.as_ref().map(|visual| self.placed(visual, (f64::from(box_w), f64::from(box_h))));
         let bounds_cell = self.frame_bounds.clone();
 
-        // 画面框：黑底、圆角 12，帧图片铺满
-        let mut frame =
-            div().id("preview-box").relative().flex_none().w(px(box_w)).h(px(box_h)).rounded(px(12.)).overflow_hidden().bg(rgb(0x000000));
+        // 画面框：黑底，帧图片铺满
+        let mut frame = div().id("preview-box").relative().flex_none().w(px(box_w)).h(px(box_h)).overflow_hidden().bg(rgb(0x000000));
 
         if let Some(image) = self.image.clone() {
             frame = frame
@@ -1253,7 +1255,7 @@ impl PreviewView {
                     .px(px(24.))
                     .text_center()
                     .t_body()
-                    .text_color(p.secondary)
+                    .text_color(Palette::DARK.secondary)
                     .child(t("agent.editing.empty")),
             );
         }
@@ -1342,73 +1344,40 @@ impl PreviewView {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_drag(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.finish_drag(cx)));
 
-        let state = self.state;
-        let current = if state.position >= state.duration { state.duration } else { state.position.floor() };
-        let disabled = state.duration <= 0.0;
-        let play = div()
-            .id("preview-play")
-            .size(px(36.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(p.accent)
-            .when(disabled, |button| button.opacity(0.48))
-            .when(!disabled, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(|style| style.opacity(0.9))
-                    .active(|style| style.opacity(0.8))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
-            })
-            .tooltip({
-                let label = t(if playing { "detail.video.pause" } else { "detail.video.play" });
+        if !fullscreen {
+            return div().v_flex().size_full().min_h_0().child(area);
+        }
 
-                move |window, cx| gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-            })
-            .child(icon(if playing { "pause-square" } else { "play-square" }, 20, p.on_image));
-        let fit = control_button(
-            "preview-fit",
-            "zoom-focus",
-            t(if self.actual { "agent.workspace.fit" } else { "agent.workspace.actualSize" }),
-            self.actual,
-            p,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.actual = !this.actual;
-            cx.notify();
-        }));
-        let full = control_button(
-            "preview-full",
-            if fullscreen { "fullscreen-exit" } else { "fullscreen" },
-            t(if fullscreen { "agent.workspace.exitFullscreen" } else { "agent.workspace.fullscreen" }),
-            false,
-            p,
-        )
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.fullscreen = !this.fullscreen;
-            window.toggle_fullscreen();
-            cx.notify();
-        }));
+        let state = self.state;
+        let disabled = state.duration <= 0.0;
         let bar = div()
             .mt(px(16.))
             .h(px(36.))
             .flex_none()
-            .flex()
+            .h_flex()
             .items_center()
             .justify_center()
             .gap(px(20.))
             .child(
                 div()
-                    .flex()
-                    .t_small()
+                    .h_flex()
+                    .gap(px(12.))
+                    .t_caption_strong()
+                    .tabular()
                     .whitespace_nowrap()
-                    .child(div().text_color(p.accent).child(duration_label(current)))
-                    .child(div().ml(px(8.)).text_color(p.secondary).child(format!("/  {}", duration_label(state.duration)))),
+                    .child(div().text_color(p.accent).child(super::draft::timecode(state.position.min(state.duration))))
+                    .child(div().text_color(p.secondary).child("/"))
+                    .child(div().text_color(p.secondary).child(super::draft::timecode(state.duration))),
             )
-            .child(play)
-            .child(div().flex().items_center().gap(px(8.)).child(fit).child(full));
+            .child(super::player::play_button(playing, disabled, p).on_click(cx.listener(|this, _, _, cx| {
+                if this.state.duration > 0.0 {
+                    this.toggle(cx);
+                }
+            })))
+            .child(
+                super::widgets::tool_button("preview-full", "fullscreen-exit", t("agent.workspace.exitFullscreen"), None, false, false, p)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_fullscreen(window, cx))),
+            );
 
         div().v_flex().size_full().min_h_0().child(area).child(bar)
     }
@@ -1446,7 +1415,7 @@ impl Render for PreviewView {
                         anchored()
                             .position(point(px(0.), px(0.)))
                             .snap_to_window()
-                            .child(div().w(size.width).h(size.height).bg(p.surface).p(px(24.)).child(content)),
+                            .child(div().w(size.width).h(size.height).bg(p.background).p(px(24.)).child(content)),
                     )
                     .with_priority(10),
                 )

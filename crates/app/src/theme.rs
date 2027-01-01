@@ -1,6 +1,8 @@
 //! 主题：颜色、阴影、圆角与字号，取值见 `DESIGN.md`；
 //! 深浅色跟随系统，通过全局 `Theme` 读取，用 `cx.theme()` 取当前色板
 
+use std::cell::Cell;
+
 use gpui_kit::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +71,16 @@ impl Palette {
         overlay_image: rgba_u32(0x0000007A),
         alpha1: rgba_u32(0xFFFFFF0F),
         alpha2: rgba_u32(0xFFFFFF1A),
+    };
+
+    /// 剪辑台的深色板：面板比页面底色高一级，控件再高一级
+    pub const STUDIO: Palette = Palette {
+        surface: hex(0x24231F),
+        surface_hover: hex(0x38352F),
+        surface_pressed: hex(0x46423B),
+        border: hex(0x46423B),
+        border_strong: hex(0x5E5B56),
+        ..Self::DARK
     };
 
     /// 悬浮面板的底色：侧栏、创作区、搜索框与对话栏
@@ -321,9 +333,98 @@ pub trait ThemeExt {
     fn theme(&self) -> Palette;
 }
 
+thread_local! {
+    /// 正在绘制的局部色板
+    static SCOPE: Cell<Option<Palette>> = const { Cell::new(None) };
+    /// 组件库的输入框等取剪辑台色板
+    static STUDIO: Cell<bool> = const { Cell::new(false) };
+}
+
 impl ThemeExt for App {
     fn theme(&self) -> Palette {
-        self.try_global::<Theme>().map_or(Palette::LIGHT, |theme| theme.0)
+        SCOPE.get().or_else(|| self.try_global::<Theme>().map(|theme| theme.0)).unwrap_or(Palette::LIGHT)
+    }
+}
+
+/// 让组件库的输入框、提示与滚动条换成剪辑台色板，或还原为当前主题
+pub fn set_studio(on: bool, cx: &mut App) {
+    if STUDIO.replace(on) != on {
+        sync_components(cx);
+    }
+}
+
+/// 组件库正在使用剪辑台色板
+pub fn studio() -> bool {
+    STUDIO.get()
+}
+
+/// `child` 及其中的视图在布局与绘制期间用 `palette` 代替当前主题
+pub fn scoped(palette: Palette, child: impl IntoElement) -> Scoped {
+    Scoped { palette, child: child.into_any_element() }
+}
+
+pub struct Scoped {
+    palette: Palette,
+    child: AnyElement,
+}
+
+impl Scoped {
+    fn run<R>(palette: Palette, run: impl FnOnce() -> R) -> R {
+        let outer = SCOPE.replace(Some(palette));
+        let result = run();
+
+        SCOPE.set(outer);
+        result
+    }
+}
+
+impl Element for Scoped {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (Self::run(self.palette, || self.child.request_layout(window, cx)), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::run(self.palette, || {
+            self.child.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Self::run(self.palette, || self.child.paint(window, cx));
     }
 }
 
@@ -410,7 +511,7 @@ impl<T: Styled + Sized> Typography for T {}
 pub fn sync_components(cx: &mut App) {
     use gpui_kit::component::{Theme as Components, ThemeMode};
 
-    let palette = cx.theme();
+    let palette = if STUDIO.get() { Palette::STUDIO } else { cx.theme() };
     Components::change(if palette.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
 
     Components::update(cx, |theme| apply_palette(theme, palette));

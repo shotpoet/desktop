@@ -10,7 +10,7 @@ use super::{
 use crate::{
     editors::{self, Project, Settings, Tool},
     i18n::t_with,
-    ui::{button, dialog, toast},
+    ui::{button, dialog, icon, toast},
 };
 
 pub(super) struct Transfer {
@@ -39,17 +39,10 @@ impl EditingStage {
         Some(job.tool.text("editors.leave", &[]))
     }
 
-    pub(super) fn editor_actions(
-        &self,
-        export: Stateful<Div>,
-        ready: bool,
-        narrow: bool,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn editor_actions(&self, export: AnyElement, ready: bool, narrow: bool, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let tool = cx.global::<Settings>().tool;
         if tool == Tool::ShotPoet {
-            return export.into_any_element();
+            return export;
         }
         let enabled = ready && !self.sending();
         let compact = self.bounds_of("body").is_some_and(|bounds| f32::from(bounds.size.width) < 480.);
@@ -60,13 +53,13 @@ impl EditingStage {
             .items_center()
             .gap_2()
             .px(px(if compact { 7. } else { 12. }))
-            .rounded(px(10.))
+            .rounded(px(8.))
             .bg(p.accent)
-            .text_color(p.inverse)
+            .text_color(p.on_image)
             .t_body_strong()
             .whitespace_nowrap()
             .tip(tool.action())
-            .when(!narrow || compact, |d| d.child(icon("agent-editing", 18, p.inverse)))
+            .when(!narrow || compact, |d| d.child(icon("agent-editing", 18, p.on_image)))
             .when(!compact, |d| d.child(if narrow { tool.label() } else { tool.action() }))
             .when(!enabled, |d| d.opacity(0.48))
             .when(enabled, |d| {

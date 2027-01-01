@@ -101,6 +101,8 @@ pub struct AppStore {
     pub canvas_clips: Vec<shotpoet_editor::Material>,
     /// 同一个文件可在多个画布节点上分别命名
     pub(crate) canvas_clip_titles: std::collections::HashMap<String, String>,
+    /// 画布音频节点的用途：`speech`、`music` 或 `effect`
+    pub(crate) canvas_clip_sounds: std::collections::HashMap<String, String>,
     pub sources: std::collections::HashMap<String, shotpoet_editor::SourceInfo>,
     pub(crate) sources_revision: u64,
     pub images: Images,
@@ -286,6 +288,7 @@ impl AppStore {
             board_tabs: Vec::new(),
             canvas_clips: vec![],
             canvas_clip_titles: Default::default(),
+            canvas_clip_sounds: Default::default(),
             sources: std::collections::HashMap::new(),
             sources_revision: 0,
             images: Images::default(),

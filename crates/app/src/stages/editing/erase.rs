@@ -63,7 +63,8 @@ pub(crate) struct Close;
 impl EventEmitter<Close> for EraseDialog {}
 
 impl EditingStage {
-    pub(super) fn erase_button(&self, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+    /// 选中的单个片段可以擦除字幕时返回它的标识
+    pub(super) fn erasable(&self, cx: &App) -> Option<String> {
         let store = self.store.read(cx);
         let [key] = store.editing.selected.as_slice() else { return None };
         let quote = store.editing.erase_quote.as_ref()?;
@@ -73,58 +74,37 @@ impl EditingStage {
         let timeline = store.current_timeline();
         let (index, item) = find_item(&timeline, key)?;
         let track = &timeline.tracks[index];
-        if track.kind != TrackKind::Video || track.locked == Some(true) || item.upload.is_none() {
-            return None;
-        }
-        let key = key.clone();
-        let busy = store.erasing_clip(item);
-        Some(
-            div()
-                .id("cut-erase")
-                .h_flex()
-                .h(px(32.))
-                .px(px(12.))
-                .gap_2()
-                .items_center()
-                .justify_center()
-                .rounded(px(10.))
-                .bg(p.surface_hover)
-                .text_color(p.primary)
-                .t_caption()
-                .child(icon("clear", 16, p.primary))
-                .child(t("common.eraseSubtitles"))
-                .when(busy, |button| button.opacity(0.48).tip(t("common.erase.replacing")))
-                .when(!busy, |button| {
-                    button.cursor_pointer().hover(move |style| style.bg(p.surface_pressed)).on_click(cx.listener(move |this, _, _, cx| {
-                        let stage = cx.weak_entity();
-                        let key = key.clone();
-                        this.store.update(cx, |store, cx| {
-                            store.editing.playing = false;
-                            store.ensure_canvas_edit(
-                                move |_, saved, cx| {
-                                    let Some((_, item)) = find_item(&saved.timeline, &key) else { return };
-                                    let item = item.clone();
-                                    cx.defer(move |cx| {
-                                        let _ = stage.update(cx, |this, cx| {
-                                            let dialog = cx.new(|cx| EraseDialog::new(this.store.clone(), saved, item, cx));
-                                            cx.subscribe(&dialog, |this, _, _: &Close, cx| {
-                                                this.erase = None;
-                                                cx.notify();
-                                            })
-                                            .detach();
-                                            this.erase = Some(dialog);
-                                            cx.notify();
-                                        });
-                                    });
-                                },
-                                cx,
-                            );
+
+        (track.kind == TrackKind::Video && track.locked != Some(true) && item.upload.is_some() && !store.erasing_clip(item))
+            .then(|| key.clone())
+    }
+
+    pub(super) fn open_erase(&mut self, key: String, cx: &mut Context<Self>) {
+        let stage = cx.weak_entity();
+
+        self.store.update(cx, |store, cx| {
+            store.editing.playing = false;
+            store.ensure_canvas_edit(
+                move |_, saved, cx| {
+                    let Some((_, item)) = find_item(&saved.timeline, &key) else { return };
+                    let item = item.clone();
+                    cx.defer(move |cx| {
+                        let _ = stage.update(cx, |this, cx| {
+                            let dialog = cx.new(|cx| EraseDialog::new(this.store.clone(), saved, item, cx));
+                            cx.subscribe(&dialog, |this, _, _: &Close, cx| {
+                                this.erase = None;
+                                cx.notify();
+                            })
+                            .detach();
+                            this.erase = Some(dialog);
                             cx.notify();
                         });
-                    }))
-                })
-                .into_any_element(),
-        )
+                    });
+                },
+                cx,
+            );
+            cx.notify();
+        });
     }
 
     pub(super) fn erase_view(&self, _cx: &Context<Self>) -> Option<AnyElement> {

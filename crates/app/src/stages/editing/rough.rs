@@ -66,30 +66,30 @@ impl EditingStage {
             .when(self.compact_cut_tools(), |button| button.px(px(8.)).flex_none())
             .when(!self.compact_cut_tools(), |button| button.child(div().min_w_0().truncate().child(label)))
             .when(disabled, |button| button.opacity(0.48).cursor_default())
-            .when(!disabled, |button| {
-                button.on_click(cx.listener(|this, _, window, cx| {
-                    if this.store.read(cx).current_edit_ref().is_none() {
-                        return;
-                    }
-                    this.store.update(cx, |store, cx| {
-                        store.editing.playing = false;
-                        cx.notify();
-                    });
-                    let store = this.store.clone();
-                    let dialog = cx.new(|cx| RoughDialog::new(store, false, window, cx));
-                    cx.subscribe_in(&dialog, window, |this, _, _: &Close, window, cx| {
-                        this.rough = None;
-                        if this.cut_view != super::CutView::Closed {
-                            this.focus.focus(window, cx);
-                        }
-                        cx.notify();
-                    })
-                    .detach();
-                    this.rough = Some(dialog);
-                    cx.notify();
-                }))
-            })
+            .when(!disabled, |button| button.on_click(cx.listener(|this, _, window, cx| this.open_rough(window, cx))))
             .into_any_element()
+    }
+
+    pub(super) fn open_rough(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.store.read(cx).current_edit_ref().is_none() {
+            return;
+        }
+        self.store.update(cx, |store, cx| {
+            store.editing.playing = false;
+            cx.notify();
+        });
+        let store = self.store.clone();
+        let dialog = cx.new(|cx| RoughDialog::new(store, false, window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, _: &Close, window, cx| {
+            this.rough = None;
+            if this.cut_view != super::CutView::Closed {
+                this.focus.focus(window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.rough = Some(dialog);
+        cx.notify();
     }
 
     pub(super) fn rough_view(&self, _cx: &Context<Self>) -> Option<AnyElement> {

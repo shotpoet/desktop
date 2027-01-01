@@ -1,6 +1,7 @@
 //! 剪辑台从资源库加入素材：列出生成与上传的图片、视频，选中的文件登记到工作台后放进时间线
 
-use gpui_kit::ScrollHandle;
+use std::collections::HashSet;
+
 use serde_json::Value;
 use shotpoet_core::agent::Upload;
 
@@ -8,44 +9,53 @@ use super::*;
 use crate::canvas::cut::outputs_of;
 use crate::store::assets::thumb;
 
-/// 每次多列出的数量
-const PAGE: usize = 40;
+/// 资源库里的一个文件
+pub struct LibraryFile {
+    pub file: Upload,
+    /// 由用户上传，不是生成的结果
+    pub uploaded: bool,
+    pub favorite: bool,
+}
 
 #[derive(Default)]
 pub struct MediaLibrary {
-    pub items: Vec<Upload>,
+    pub items: Vec<LibraryFile>,
     pub loading: bool,
     pub failed: bool,
-    /// 已列出的数量
-    pub count: usize,
-    pub scroll: ScrollHandle,
+    /// 读完过一次
+    pub loaded: bool,
 }
 
 /// 可以放进主轨的图片与视频，新的在前
-fn usable(generations: &Value, uploads: &Value) -> Vec<Upload> {
+fn usable(generations: &Value, uploads: &Value) -> Vec<LibraryFile> {
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    let mut items: Vec<(String, Upload)> = Vec::new();
+    let mut items: Vec<(String, LibraryFile)> = Vec::new();
 
     for record in rows(generations) {
-        // 生成的视频没有封面时还没处理完
-        let files = outputs_of(&record, record["outputs"].as_array().map_or(&[], Vec::as_slice));
+        let outputs = record["outputs"].as_array().map_or(&[][..], Vec::as_slice);
+        let favorites: HashSet<&str> = outputs.iter().filter(|o| o["favorite"] == true).filter_map(|o| o["id"].as_str()).collect();
+        let created = record["createdAt"].as_str().unwrap_or_default();
 
-        items.extend(
-            files
-                .filter(|file| file.output.kind != "video" || file.output.image.is_some())
-                .map(|file| (record["createdAt"].as_str().unwrap_or_default().to_owned(), file)),
-        );
+        // 生成的视频没有封面时还没处理完
+        items.extend(outputs_of(&record, outputs).filter(|file| file.output.kind != "video" || file.output.image.is_some()).map(|file| {
+            let favorite = favorites.contains(file.output.id.as_str());
+
+            (created.to_owned(), LibraryFile { file, uploaded: false, favorite })
+        }));
     }
     for record in rows(uploads) {
+        let favorite = record["favorite"] == true || record["output"]["favorite"] == true;
+        let created = record["createdAt"].as_str().unwrap_or_default();
+
         items.extend(
             outputs_of(&record, std::slice::from_ref(&record["output"]))
-                .map(|file| (record["createdAt"].as_str().unwrap_or_default().to_owned(), file)),
+                .map(|file| (created.to_owned(), LibraryFile { file, uploaded: true, favorite })),
         );
     }
 
-    items.retain(|(_, file)| matches!(file.output.kind.as_str(), "image" | "video"));
+    items.retain(|(_, item)| matches!(item.file.output.kind.as_str(), "image" | "video"));
     items.sort_by(|a, b| b.0.cmp(&a.0));
-    items.into_iter().map(|(_, file)| file).collect()
+    items.into_iter().map(|(_, item)| item).collect()
 }
 
 impl AppStore {
@@ -59,8 +69,7 @@ impl AppStore {
 
         library.loading = true;
         library.failed = false;
-        library.scroll = ScrollHandle::new();
-        self.list_media(PAGE, cx);
+        cx.notify();
 
         let client = self.client.clone();
         let epoch = self.epoch;
@@ -82,7 +91,7 @@ impl AppStore {
                 match result {
                     Ok(Ok(items)) => {
                         this.editing.library.items = items;
-                        this.list_media(this.editing.library.count.max(PAGE), cx);
+                        this.editing.library.loaded = true;
                     }
                     Ok(Err(Error::Unauthorized)) => cx.emit(SessionExpired),
                     _ => this.editing.library.failed = true,
@@ -92,30 +101,6 @@ impl AppStore {
             });
         })
         .detach();
-    }
-
-    /// 列出前 `count` 项并读取预览图
-    fn list_media(&mut self, count: usize, cx: &mut Context<Self>) {
-        let library = &mut self.editing.library;
-
-        library.count = count.min(library.items.len());
-
-        let previews: Vec<_> = library.items[..library.count].iter().filter_map(library_preview).collect();
-
-        for preview in previews {
-            self.load_image(&preview, cx);
-        }
-
-        cx.notify();
-    }
-
-    /// 滚动到接近底部时再列出一页
-    pub fn next_media_page(&mut self, cx: &mut Context<Self>) {
-        let library = &self.editing.library;
-
-        if library.count < library.items.len() && library.scroll.max_offset().y + library.scroll.offset().y < px(240.) {
-            self.list_media(library.count + PAGE, cx);
-        }
     }
 
     /// 记下读文件得到的时长，片段按它重新排列
@@ -146,7 +131,7 @@ impl AppStore {
             return;
         }
 
-        if let Some(found) = self.editing.library.items.iter().find(|file| file.output.id == id).cloned() {
+        if let Some(found) = self.editing.library.items.iter().map(|item| &item.file).find(|file| file.output.id == id).cloned() {
             if let Some(board) = self.board.as_mut() {
                 board.uploads.push(found);
             }
