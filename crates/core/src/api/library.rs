@@ -6,6 +6,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use futures_util::{StreamExt as _, stream};
@@ -22,6 +23,9 @@ pub const UPLOAD_ACCEPT: &[&str] =
 
 /// 单次上传按这个大小分块读取并上报进度
 const CHUNK: usize = 64 * 1024;
+
+/// 单个文件等待上传名额的最长时间
+const UPLOAD_PATIENCE: Duration = Duration::from_secs(120);
 
 /// 媒体类型
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -304,9 +308,19 @@ impl Client {
     }
 
     async fn send_upload(&self, file: &UploadFile, progress: Option<Progress>) -> Result<Upload, Error> {
-        let form = multipart::Form::new().part("file", file.part(progress).await?);
+        let started = Instant::now();
 
-        self.post_form("/api/uploads", form).await
+        // 上传名额或每分钟的数量用完时，按站点给出的时间重传
+        loop {
+            let form = multipart::Form::new().part("file", file.part(progress.clone()).await?);
+
+            match self.post_form("/api/uploads", form).await {
+                Err(Error::RateLimited { retry_after, .. }) if started.elapsed() < UPLOAD_PATIENCE => {
+                    tokio::time::sleep(Duration::from_secs(retry_after.unwrap_or(5).clamp(1, 60))).await;
+                }
+                result => return result,
+            }
+        }
     }
 
     /// 收藏或取消收藏资产（生成结果或上传文件，按名称）

@@ -1,9 +1,10 @@
-//! 在线音视频按需读取字节区间。每次定位由原地址鉴权，存储地址使用独立请求
+//! 在线音视频按需读取字节区间。原地址鉴权后得到的存储地址在短时间内复用，存储地址使用独立请求
 
 use std::{
+    collections::HashMap,
     io::{self, Read, Seek, SeekFrom},
-    sync::LazyLock,
-    time::Duration,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 use reqwest::{
@@ -24,9 +25,19 @@ static HTTP: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| {
         .build()
 });
 
+/// 存储地址的复用时长，短于地址本身 15 分钟的有效期
+const REUSE: Duration = Duration::from_secs(300);
+
+/// 原地址与请求头
+type Origin = (String, Vec<(String, String)>);
+
+/// 按原地址与请求头保存的存储地址。探测、音频与画面各打开一次流，只有第一次需要鉴权
+static TARGETS: LazyLock<Mutex<HashMap<Origin, (Url, Instant)>>> = LazyLock::new(Default::default);
+
 struct Resource {
     url: Url,
     headers: HeaderMap,
+    source: Origin,
 }
 
 fn invalid() -> io::Error {
@@ -49,12 +60,27 @@ impl Resource {
             let value = HeaderValue::from_str(value).map_err(|_| invalid())?;
             headers.insert(name, value);
         }
-        Ok(Self { url: address(url)?, headers })
+        Ok(Self { url: address(url)?, headers, source: (url.to_owned(), pairs.to_vec()) })
+    }
+
+    fn known(&self) -> Option<Url> {
+        let mut targets = TARGETS.lock().unwrap();
+        targets.retain(|_, (_, at)| at.elapsed() < REUSE);
+        targets.get(&self.source).map(|(url, _)| url.clone())
     }
 
     fn request(&self, offset: u64) -> io::Result<Response> {
         let http = HTTP.as_ref().map_err(|_| invalid())?;
         let range = format!("bytes={offset}-");
+        if let Some(target) = self.known() {
+            // 存储地址失效或读取失败时重新鉴权
+            if let Ok(response) = http.get(target).header(RANGE, &range).send()
+                && response.status().is_success()
+            {
+                return Ok(response);
+            }
+            TARGETS.lock().unwrap().remove(&self.source);
+        }
         let response = http
             .get(self.url.clone())
             .headers(self.headers.clone())
@@ -68,7 +94,11 @@ impl Resource {
         if target.scheme() != "https" {
             return Err(invalid());
         }
-        http.get(target).header(RANGE, range).send().map_err(|err| io::Error::other(err.without_url()))
+        let response = http.get(target.clone()).header(RANGE, range).send().map_err(|err| io::Error::other(err.without_url()))?;
+        if response.status().is_success() {
+            TARGETS.lock().unwrap().insert(self.source.clone(), (target, Instant::now()));
+        }
+        Ok(response)
     }
 
     fn stream(self) -> io::Result<Stream> {

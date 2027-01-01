@@ -9,7 +9,7 @@ use std::{
 };
 
 /// 每批同时上传的文件数
-const PARALLEL: usize = 3;
+const PARALLEL: usize = 4;
 const PREVIEW: u32 = 640;
 
 /// 宽与高的像素数
