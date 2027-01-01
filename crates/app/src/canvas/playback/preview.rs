@@ -303,6 +303,7 @@ impl Gallery {
                 let ui = Card {
                     controller: Controller::Preview(cx.weak_entity()),
                     size: (560., 260.),
+                    radius: 16.,
                     selected: true,
                     capture: false,
                     wave: None,

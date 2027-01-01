@@ -21,6 +21,12 @@ pub(super) fn display_name(out: &Value) -> Option<&str> {
     nonempty(&out["label"]).or_else(|| nonempty(&out["title"]))
 }
 
+pub(super) fn translated(prefix: &str, operation: &str, fallback: &str) -> String {
+    let key = format!("{prefix}.{operation}");
+    let text = t(&key);
+    if text == key { t(fallback) } else { text }
+}
+
 pub(super) fn output_matches(out: &Value, query: &str) -> bool {
     ["id", "title", "label"].into_iter().any(|k| out[k].as_str().is_some_and(|s| s.to_lowercase().contains(query)))
 }
@@ -90,15 +96,19 @@ impl Canvas {
     pub(super) fn selection_camera(&self) -> Option<XY> {
         let r = self.extent(true)?;
         let (x, y) = self.screen(r.x, r.y);
-        if x >= 74.
-            && x + r.w * self.scale <= self.size.0 - self.inspector_width() - 20.
-            && y >= 42.
-            && y + r.h * self.scale <= self.size.1 - 56.
-        {
-            return None;
-        }
-        let center = self.center();
-        Some((center.0 - (r.x + r.w / 2.) * self.scale, center.1 - (r.y + r.h / 2.) * self.scale))
+        let area = self.overlay_area();
+        let w = r.w * self.scale;
+        let h = r.h * self.scale + HEAD;
+        // 大于视口的节点保留当前正在查看的部分
+        let fit = |at: f32, start: f32, room: f32| {
+            let near = start + 12.;
+            let far = start + room - 12.;
+            at.clamp(near.min(far), near.max(far))
+        };
+        let spot = Rect { x: fit(x, area.x, area.w - w), y: fit(y - HEAD, area.y, area.h - h), w, h };
+        let spot = self.place_overlay(area, spot);
+        let (dx, dy) = (spot.x - x, spot.y - (y - HEAD));
+        (dx.abs() >= 0.5 || dy.abs() >= 0.5).then_some((self.camera.0 + dx, self.camera.1 + dy))
     }
 
     pub(super) fn bring_into_view(&mut self) {
@@ -294,7 +304,11 @@ impl Canvas {
     }
 
     pub(super) fn subtree(&self) -> HashSet<&str> {
-        let mut keys: HashSet<_> = self.selected.iter().map(String::as_str).collect();
+        self.subtree_from(self.selected.iter().map(String::as_str))
+    }
+
+    fn subtree_from<'a>(&'a self, roots: impl IntoIterator<Item = &'a str>) -> HashSet<&'a str> {
+        let mut keys: HashSet<_> = roots.into_iter().collect();
         let mut pending: Vec<_> = keys.iter().copied().collect();
         let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
         for n in &self.nodes {
@@ -465,30 +479,32 @@ impl Canvas {
         }
     }
 
-    fn tree_extent(&mut self) -> Option<Rect> {
-        let Some(id) = self.selected.last().cloned().or_else(|| {
+    fn tree_extent(&self) -> Option<Rect> {
+        let Some(mut current) = self.selected.last().map(String::as_str).or_else(|| {
             self.nodes
                 .iter()
                 .filter(|n| n["kind"] == "generation" && self.boxes.contains_key(key(n)))
                 .max_by_key(|n| n["createdAt"].as_i64())
-                .map(|n| key(n).to_owned())
+                .map(key)
         }) else {
             return self.extent(false);
         };
         let mut seen = HashSet::new();
-        let mut current = id.as_str();
         while let Some(parent) = self.node(current).and_then(layout::parent) {
             if !seen.insert(current) {
                 break;
             }
             current = parent;
         }
-        let root = current.to_owned();
-        let selection = std::mem::replace(&mut self.selected, vec![root]);
-        self.selected = self.subtree().into_iter().map(str::to_owned).collect();
-        let rect = self.extent(true);
-        self.selected = selection;
-        rect
+        // 取景包括树中可见节点直接引用的素材和文字
+        self.subtree_from([current])
+            .into_iter()
+            .filter_map(|id| {
+                let rect = *self.boxes.get(id)?;
+                let inputs = self.edge_inputs(self.node(id)?);
+                Some(inputs.iter().filter_map(|i| self.boxes.get(i["node"].as_str()?).copied()).fold(rect, Rect::union))
+            })
+            .reduce(Rect::union)
     }
 
     fn follow(&mut self, arrow: &str, cx: &mut Context<Self>) {

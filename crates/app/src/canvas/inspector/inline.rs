@@ -87,7 +87,7 @@ impl Canvas {
     pub(in crate::canvas) fn defer_node_reveal(&mut self, x: f32, cx: &mut Context<Self>) {
         let [key] = self.selected.as_slice() else { return };
         let covered = x >= self.size.0 - self.inspector_width();
-        if !covered && self.selection_camera().is_none_or(|camera| camera == self.camera) {
+        if !covered && self.selection_camera().is_none() {
             return;
         }
         let key = key.clone();
@@ -105,8 +105,9 @@ impl Canvas {
                     && this.drag.is_none()
                     && this.panel.is_none()
                     && (this.camera, this.scale) == from
+                    && let Some(camera) = this.selection_camera()
                 {
-                    this.bring_into_view();
+                    this.glide_to((camera, this.scale), cx);
                 }
                 cx.notify();
             });
@@ -389,7 +390,7 @@ impl Canvas {
                 .appearance(false)
                 .bordered(false)
                 .aria_label(t(label))
-                .h(px((h - 2. * y - controls - 4.).max(1.)))
+                .h(px((h - 2. * y - controls).max(1.)))
                 .text_size(font)
                 .line_height(line);
             let editor = edit.editor.clone();
@@ -446,11 +447,16 @@ impl Canvas {
                 .text_size(font)
                 .line_height(line)
                 .text_color(p.tertiary)
-                .child(icon(if script { "agent-script" } else { "text" }, 28, p.tertiary))
-                .when(!self.read_only, |d| d.child(t(label)))
+                .child(icon(if script { "agent-script" } else { "text" }, (36. * self.scale).clamp(4., 48.) as u32, p.tertiary))
+                .when(!self.read_only && h >= 72., |d| d.child(div().max_w_full().truncate().child(t(label))))
                 .into_any_element();
         }
-        let body = div().size_full().p(px(pad)).text_size(font).line_height(line).text_color(p.primary).child(text);
-        if selected { SelectedText(body).into_any_element() } else { body.into_any_element() }
+        let body = div().size_full().p(px(pad)).text_size(font).line_height(line).text_color(p.primary);
+        if selected {
+            SelectedText(body.child(text)).into_any_element()
+        } else {
+            let rows = ((h - 2. * pad) / f32::from(line)).floor().max(1.) as usize;
+            body.child(div().line_clamp(rows).text_ellipsis().child(text)).into_any_element()
+        }
     }
 }

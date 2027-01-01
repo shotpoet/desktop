@@ -71,6 +71,7 @@ struct Card {
     controller: Controller,
     track: Rc<Track>,
     size: XY,
+    radius: f32,
     selected: bool,
     capture: bool,
     playing: bool,
@@ -232,6 +233,7 @@ impl Canvas {
         Card {
             controller: Controller::Node(cx.weak_entity()),
             size,
+            radius: self.card_radius(size),
             selected,
             capture: self.owner(),
             wave,
@@ -403,6 +405,7 @@ impl Canvas {
                     view.update(cx, |face, cx| {
                         face.ui.selected = selected;
                         face.ui.size = size;
+                        face.ui.radius = self.card_radius(size);
                         face.ui.capture = self.owner();
                         cx.notify();
                     });
@@ -424,8 +427,9 @@ impl Canvas {
             layer = layer.child(face.clone().cached(StyleRefinement::default().size_full()));
         } else if track.audio || selected {
             layer = layer.child(self.playback_card(node, track, size, selected, cx).view(None, p));
-        } else {
-            layer = layer.flex().items_center().justify_center().child(icon("play-circle", 36, p.on_image));
+        } else if size.0.min(size.1) >= 24. {
+            let side = (size.0.min(size.1) * 0.5).min(36.);
+            layer = layer.flex().items_center().justify_center().child(icon("play-circle", side as u32, p.on_image));
         }
         Some(layer.into_any_element())
     }

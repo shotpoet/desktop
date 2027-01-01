@@ -57,7 +57,10 @@ impl Canvas {
         let area = self.overlay_area();
         let w = width.min(area.w);
         let x = between(selected.x + (selected.w - w) / 2., area.x, area.x + area.w - w);
-        let y = between(selected.y + selected.h + SPACE, area.y, area.y + area.h - HEIGHT);
+        let below = selected.y + selected.h + SPACE;
+        let above = selected.y - HEAD - HEIGHT - SPACE;
+        let bottom = area.y + area.h - HEIGHT;
+        let y = between(if below > bottom && above + SPACE >= area.y { above } else { below }, area.y, bottom);
         self.place_overlay(area, Rect { x, y, w, h: HEIGHT })
     }
 

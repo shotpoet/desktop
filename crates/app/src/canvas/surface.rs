@@ -1,8 +1,11 @@
 //! 视口、节点、连接端口与画框。鼠标位置统一换算成画布坐标再做命中测试
 
+mod card;
+mod header;
 mod ports;
 mod preview;
 
+pub(super) use header::node_icon;
 pub(super) use ports::Port;
 pub(super) use preview::WirePreview;
 
@@ -67,20 +70,12 @@ pub(super) fn named_tool(id: impl Into<ElementId>, glyph: &str, label: String, o
         .tooltip(ui::tooltip::text(label))
 }
 
-fn cover(glyph: &str, label: &str, p: Palette) -> Div {
-    div()
-        .size_full()
-        .v_flex()
-        .items_center()
-        .justify_center()
-        .gap(px(10.))
-        .t_caption()
-        .text_color(p.tertiary)
-        .child(icon(glyph, 28, p.tertiary))
-        .child(t(label))
-}
-
 impl Canvas {
+    /// 低于 30% 时，标题、选框和端口随画面一起缩小
+    fn node_ui_scale(&self) -> f32 {
+        (self.scale / 0.3).min(1.)
+    }
+
     pub(super) fn moving_cards(&self) -> bool {
         match &self.drag {
             Some(Drag::Move { offset: Some(_), .. }) => true,
@@ -124,6 +119,11 @@ impl Canvas {
 
     fn movable(&self, id: &str) -> bool {
         !self.read_only && !self.auto && self.node(id).is_some_and(|n| !self.pinned(n) && n["upload"]["output"]["pending"] != true)
+    }
+
+    pub(super) fn card_tapped(&self, id: &str, position: Point<Pixels>) -> bool {
+        let pos = self.local(position);
+        self.card_press.as_ref().is_some_and(|(key, start)| key == id && (pos.0 - start.0).hypot(pos.1 - start.1) <= 4.)
     }
 
     fn open_card(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -248,12 +248,12 @@ impl Canvas {
         cx.notify();
     }
 
-    pub(super) fn card_header(&self, node: &Value, r: Rect) -> bool {
-        r.w * self.scale > 52.
-            && node["frame"].as_str().and_then(|id| self.frame_boxes.get(id)).is_none_or(|frame| (r.y - frame.y) * self.scale >= HEAD)
-    }
-
     pub(super) fn hit(&self, point: XY, with_head: bool) -> Option<String> {
+        if let [id] = self.selected.as_slice()
+            && let Some(hit) = self.node(id).and_then(|n| self.hit_card(n, point, with_head))
+        {
+            return Some(hit);
+        }
         self.nodes.iter().rev().find_map(|node| self.hit_card(node, point, with_head))
     }
 
@@ -274,10 +274,9 @@ impl Canvas {
         let r = *self.boxes.get(key(node))?;
         let header = with_head
             && point.1 < r.y
-            && point.1 >= r.y - HEAD / self.scale
             && point.0 >= r.x
             && point.0 <= r.x + r.w
-            && self.card_header(node, r);
+            && point.1 >= r.y - self.header_height(node, r) / self.scale;
         (r.contains(point) || header || self.hit_port(node, r, point).is_some()).then(|| key(node).to_owned())
     }
 
@@ -403,6 +402,8 @@ impl Canvas {
         }
         self.end_scrub(event, window, cx);
         let pos = self.local(event.position);
+        // 松开前的移动事件可能被合并，按松手位置完成吸附、框选和连线
+        self.drag_to(pos, cx);
         let world = self.world(pos.0, pos.1);
         match self.drag.take() {
             None => return,
@@ -434,10 +435,9 @@ impl Canvas {
                     self.dismiss_groups();
                 }
             }
-            Some(Drag::Wire { source, mut sources, start, moved, left, port, .. }) => {
+            Some(Drag::Wire { source, mut sources, moved, left, port, .. }) => {
                 let inward = port == Port::Input;
                 let version = inward && self.node(&source).is_some_and(|n| self.can_fork_version(n));
-                let moved = moved || (start.0 - pos.0).hypot(start.1 - pos.1) > 4.;
                 let hit = moved.then(|| self.wire_hit(&source, world)).flatten();
                 match hit.as_ref().map(|id| (id, self.wire_action(&source, port, id))) {
                     Some((target, WireAction::Version)) => {
@@ -475,11 +475,8 @@ impl Canvas {
                     }
                     Some((_, WireAction::Cycle)) => toast::error(cx, t("canvas.wire.loop")),
                     Some((_, WireAction::Queued)) => toast::error(cx, t("canvas.run.locked")),
-                    Some((id, WireAction::Refused)) if !self.auto => {
-                        if id != &source {
-                            toast::error(cx, t("canvas.wire.refused"));
-                        }
-                    }
+                    Some((id, WireAction::Refused)) if id == &source => {}
+                    Some((_, WireAction::Refused)) if !self.auto => toast::error(cx, t("canvas.wire.refused")),
                     _ if inward => {
                         if self.owner()
                             && (version || self.node(&source).is_some_and(|n| n["kind"] == "draft" && self.accepts_inputs(n)))
@@ -521,10 +518,7 @@ impl Canvas {
                 }
             }
             Some(Drag::Move { original, .. }) => self.finish_node_move(original, cx),
-            Some(Drag::Frame(mut drag)) => {
-                drag.update(pos, self.scale, &mut self.frame_boxes, &mut self.boxes);
-                drag.finish(self, cx);
-            }
+            Some(Drag::Frame(drag)) => drag.finish(self, cx),
         }
         if self.refresh_pending {
             self.refresh(cx);
@@ -566,149 +560,25 @@ impl Canvas {
         .size_full()
     }
 
-    fn card(&self, n: &Value, groups: &[&Value], drop_target: bool, moving: bool, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
-        let id = key(n);
-        let r = self.boxes.get(id)?;
-        let (x, y) = self.screen(r.x, r.y);
-        let (w, h) = (r.w * self.scale, r.h * self.scale);
-        if x + w < 0. || y + h < 0. || x > self.size.0 || y > self.size.1 + HEAD {
-            return None;
-        }
-        let selected = self.selected.iter().any(|s| s == id);
-        let marked = matches!(self.drag, Some(Drag::Select { start, end: Some(end), .. })
-            if Rect::between(start, end).overlaps(Rect {x, y, w, h}) && n["upload"]["output"]["pending"] != true);
-        let media = media(n);
-        let out = output(n);
-        let glyph = match media {
-            "text" => "text",
-            "script" => "agent-script",
-            "tool" if n["cut"].is_object() => "agent-editing",
-            "tool" => "cube",
-            "video" => "type-video",
-            "audio" => "music",
-            _ => "type-image",
-        };
-        let fit = if n["cut"].is_object() { ObjectFit::Cover } else { ObjectFit::Contain };
-        let content = if matches!(media, "text" | "script") {
-            self.text_face(n, h, selected, p, cx)
-        } else if n["scene"].is_object()
-            && let Some(image) = self.director_thumbnail(n)
-        {
-            img(image).object_fit(ObjectFit::Contain).size_full().into_any_element()
-        } else if let Some(image) = preview(n).and_then(|path| self.store.read(cx).image(path)) {
-            img(image).object_fit(fit).size_full().into_any_element()
-        } else if let Some(image) = self.imports.preview(id) {
-            img(image).object_fit(fit).size_full().into_any_element()
-        } else if let Some(poster) = self.video_posters.get(n) {
-            img(poster.image.clone()).object_fit(fit).size_full().into_any_element()
-        } else if out["status"] == "failed" && out["error"] == "Cancelled by the user" {
-            cover("close", "errors.agent.assetCancelled", p).into_any_element()
-        } else if out["status"] == "failed" {
-            cover("retry", "canvas.list.status.failed", p).into_any_element()
-        } else if matches!(out["status"].as_str(), Some("pending" | "running" | "queued")) {
-            cover("progress-ring", self.generation_stage(n, out), p).into_any_element()
-        } else {
-            let text = prompt(n);
-            if n["kind"] == "draft" && (w < 90. || h < 68.) && text.trim().is_empty() {
-                let width = if self.card_ports(n) { w - 20. } else { w };
-                let side = (width.min(h) * 0.65).clamp(4., 28.) as u32;
-                div().size_full().flex().items_center().justify_center().child(icon(glyph, side, p.tertiary)).into_any_element()
-            } else if text.is_empty() {
-                cover(
-                    glyph,
-                    match media {
-                        "tool" if n["cut"].is_object() => "canvas.labels.cut",
-                        "audio" => "common.audio",
-                        "video" if out["status"] == "succeeded" => "common.video",
-                        _ => "canvas.node.waiting",
-                    },
-                    p,
-                )
-                .into_any_element()
-            } else if !selected
-                && !marked
-                && !moving
-                && !drop_target
-                && (!self.auto || !self.card_ports(n))
-                && w <= 52.
-                && w.min(h) >= 12.
-                && self.scale < 0.15
-                && n["kind"] == "draft"
-                && n["bypass"] != true
-            {
-                return Some(preview::draft(Rect { x, y, w, h }, text, self.scale, self.card_ports(n), self.auto, p));
-            } else {
-                div()
-                    .size_full()
-                    .p(px(24. * self.scale))
-                    .text_size(px((16. * self.scale).max(5.)))
-                    .line_height(px((24. * self.scale).max(7.)))
-                    .text_color(if n["kind"] == "draft" { p.secondary } else { p.primary })
-                    .child(text)
-                    .into_any_element()
-            }
-        };
-        let mut el = div()
-            .id(SharedString::from(format!("node-{id}")))
-            .group("canvas-card")
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(w))
-            .h(px(h))
-            .when(!self.auto && !self.read_only, |d| d.cursor(if moving { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .rounded(px((14. * self.scale).clamp(5., 16.)))
-                    .overflow_hidden()
-                    .bg(p.surface)
-                    .shadow(p.tile())
-                    .border_2()
-                    .border_color(if selected || marked || drop_target { p.accent } else { p.border })
-                    .when(n["bypass"] == true, |d| d.opacity(0.45))
-                    .child(content)
-                    .children(self.node_playback(n, (w, h), selected, p, cx))
-                    .children(self.result_pager(n, (w, h), p, cx))
-                    .children(self.stale_badge(n, (w, h), selected, p, cx)),
-            );
-        if self.card_header(n, *r) {
-            let count = array(&n["versions"]).len();
-            el = el.child(
-                div()
-                    .absolute()
-                    .top(px(-HEAD))
-                    .w_full()
-                    .h(px(HEAD))
-                    .h_flex()
-                    .gap(px(6.))
-                    .items_center()
-                    .text_color(if selected { p.accent } else { p.secondary })
-                    .t_caption_strong()
-                    .child(icon(glyph, 14, if selected { p.accent } else { p.tertiary }))
-                    .child(div().flex_1().min_w_0().h_flex().child(self.node_name(n, w, p, cx)))
-                    .when(!groups.is_empty() && w >= 88., |head| {
-                        let room = w - if count > 1 { 92. } else { 66. };
-                        head.child(self.group_tags(groups, room, p, cx))
-                    })
-                    .when(count > 1, |d| d.child(format!("×{count}")))
-                    .when(n["bypass"] == true, |d| d.child(t("canvas.node.bypassed"))),
-            );
-        }
-        if self.card_ports(n) {
-            el = el.children(self.draw_ports(n, w, h, selected, p));
-        }
-        Some(el.into_any_element())
-    }
-
     pub(super) fn surface(&mut self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let hit = match &self.drag {
             Some(Drag::Wire { source, moved: true, end, .. }) => self.wire_hit(source, *end),
             _ => None,
         };
         let preview = self.placed_wire_preview(hit.is_none());
-        let (lines, labels) = self.edges(preview.map(|(rect, _)| rect), p, cx);
+        let target = match (&self.drag, hit.as_deref()) {
+            (Some(Drag::Wire { source, port, .. }), Some(id)) if source != id => {
+                let action = self.wire_action(source, *port, id);
+                match action {
+                    WireAction::Refused if self.auto => None,
+                    WireAction::Cycle | WireAction::Queued | WireAction::Refused => Some((id, false)),
+                    _ => Some((id, true)),
+                }
+            }
+            _ => None,
+        };
+        let landing = target.and_then(|(id, valid)| valid.then(|| self.boxes[id]));
+        let (lines, labels) = self.edges(preview.map(|(rect, _)| rect), landing, p, cx);
         let lines = Rc::new(lines);
         let hover_lines = lines.clone();
         let mut stage = div()
@@ -718,6 +588,10 @@ impl Canvas {
             .overflow_hidden()
             .bg(p.background)
             .when(self.space || self.hand, |d| d.cursor(CursorStyle::OpenHand))
+            .when(self.moving_cards() || matches!(self.drag, Some(Drag::Pan { .. })), |d| d.cursor(CursorStyle::ClosedHand))
+            .when(matches!(self.drag, Some(Drag::Wire { .. })), |d| {
+                d.cursor(if matches!(target, Some((_, false))) { CursorStyle::OperationNotAllowed } else { CursorStyle::Crosshair })
+            })
             .capture_any_mouse_down(cx.listener(|this, e, window, cx| this.capture_card_click(e, window, cx)))
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if !*over {
@@ -789,12 +663,8 @@ impl Canvas {
         }
         let mut counts = HashMap::new();
         let membership = self.pending_membership();
-        let target = match &self.drag {
-            Some(Drag::Wire { source, port, .. }) => hit
-                .filter(|id| !matches!(self.wire_action(source, *port, id), WireAction::Cycle | WireAction::Queued | WireAction::Refused)),
-            _ => None,
-        };
         let mut lifted = Vec::new();
+        let mut selected_card = None;
         for n in &self.nodes {
             let id = key(n);
             let moving = match &self.drag {
@@ -802,9 +672,12 @@ impl Canvas {
                 Some(Drag::Frame(frame)) => frame.moving_node(id),
                 _ => false,
             };
-            if let Some(card) = self.card(n, tags.get(id).map_or(&[], Vec::as_slice), target.as_deref() == Some(id), moving, p, cx) {
+            let drop = target.filter(|(key, _)| *key == id).map(|(_, valid)| valid);
+            if let Some(card) = self.card(n, tags.get(id).map_or(&[], Vec::as_slice), drop, moving, p, cx) {
                 if moving || matches!(&self.drag, Some(Drag::Wire { source, moved: true, .. }) if !self.auto && source == id) {
                     lifted.push(card);
+                } else if self.selected == [id] {
+                    selected_card = Some(card);
                 } else {
                     stage = stage.child(card);
                 }
@@ -813,7 +686,7 @@ impl Canvas {
                 *counts.entry(id).or_default() += 1;
             }
         }
-        stage = stage.children(self.upload_cards(p, cx));
+        stage = stage.children(selected_card).children(self.upload_cards(p, cx));
         for frame in &self.frames {
             stage = stage.children(self.frame_surface(frame, counts.get(key(frame)).copied().unwrap_or(0), p, cx));
         }

@@ -1,7 +1,7 @@
 //! 节点标题与侧栏共用编辑记录。标题在回车或失焦时提交，取消时还原进入编辑时的名称
 
 use super::*;
-use crate::canvas::{edit, layout};
+use crate::canvas::{Drag, edit, layout};
 
 pub(super) struct Rename {
     before: String,
@@ -20,6 +20,10 @@ impl Rename {
 }
 
 impl Canvas {
+    pub(in crate::canvas) fn renaming_node(&self, node: &Value) -> bool {
+        self.inspector.active.as_ref().is_some_and(|edit| edit.rename.is_some() && edit.matches(node))
+    }
+
     pub(in crate::canvas) fn node_name_input(&self) -> Option<&Entity<InputState>> {
         self.inspector.active.as_ref().filter(|e| e.rename.is_some()).map(|e| &e.name)
     }
@@ -61,6 +65,14 @@ impl Canvas {
             input.select_all(window, cx);
         });
         cx.notify();
+    }
+
+    pub(super) fn leave_node_name(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_node_name(cancel, window, cx);
+        self.focus.focus(window, cx);
+        if let Some(camera) = self.selection_camera() {
+            self.glide_to((camera, self.scale), cx);
+        }
     }
 
     pub(super) fn finish_node_name(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -110,8 +122,7 @@ impl Canvas {
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" && !this.node_name_input().is_some_and(|i| i.read(cx).is_composing()) {
                         cx.stop_propagation();
-                        this.finish_node_name(true, window, cx);
-                        this.focus.focus(window, cx);
+                        this.leave_node_name(true, window, cx);
                     }
                 }))
                 .into_any_element();
@@ -122,28 +133,40 @@ impl Canvas {
             && !self.hand
             && !self.space
             && !self.commenting()
+            && matches!(self.drag, None | Some(Drag::Move { offset: None, .. }))
+            && !self.editing_body(node)
             && node["upload"]["output"]["pending"] != true
             && !self.in_run(id);
+        let show_edit = enabled && self.scale >= 0.3 && width >= 110.;
+        let primary = self.selected.last().is_some_and(|key| key == id);
         let id = id.to_owned();
         div()
             .id("node-name")
+            .h_flex()
+            .items_center()
+            .gap(px(4.))
             .min_w_0()
-            .truncate()
-            .child(edit::title(node))
+            .child(div().min_w_0().truncate().child(edit::title(node)))
+            .when(show_edit, |d| {
+                d.child(div().flex_none().when(!primary, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.))).child(icon(
+                    "edit",
+                    12,
+                    p.secondary,
+                )))
+            })
             .when(enabled, |el| {
-                el.cursor_text()
+                el.cursor_pointer()
                     .when(!cut, |el| el.tooltip(crate::ui::tooltip::text(t("canvas.node.renameHint"))))
                     .hover(|s| s.text_color(p.accent))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                            if e.modifiers.shift || e.modifiers.platform || e.modifiers.control || e.modifiers.alt {
-                                return;
-                            }
-                            cx.stop_propagation();
-                            this.edit_node_name(&id, window, cx);
-                        }),
-                    )
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        let mods = event.modifiers();
+                        if mods.shift || mods.platform || mods.control || mods.alt || !this.card_tapped(&id, event.position()) {
+                            return;
+                        }
+                        this.card_press = None;
+                        this.inspector.pending_reveal = None;
+                        this.edit_node_name(&id, window, cx);
+                    }))
             })
             .into_any_element()
     }

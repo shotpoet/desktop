@@ -88,7 +88,7 @@ impl RunState {
 }
 
 impl Canvas {
-    pub(in crate::canvas::inspector) fn member_status(&self, id: &str) -> Option<String> {
+    pub(in crate::canvas) fn member_status(&self, id: &str) -> Option<String> {
         if !self.owner() {
             return None;
         }

@@ -152,20 +152,10 @@ impl Card {
     pub(super) fn view(&self, image: Option<Arc<RenderImage>>, p: Palette) -> Div {
         let (w, h) = self.size;
         let audio = self.track.audio;
-        let preview = matches!(self.controller, Controller::Preview(_));
-        let base = div().relative().size_full().when(audio, |d| d.bg(p.surface)).when(preview, |d| d.rounded(px(16.))).when_some(
-            image,
-            |d, image| {
-                d.child(
-                    img(image)
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Contain)
-                        .when(preview, |image| image.rounded(px(16.))),
-                )
-            },
-        );
+        let radius = px(self.radius);
+        let base = div().relative().size_full().rounded(radius).when(audio, |d| d.bg(p.surface)).when_some(image, |d, image| {
+            d.child(img(image).absolute().inset_0().size_full().object_fit(ObjectFit::Contain).rounded(radius))
+        });
         if !audio && !self.selected {
             return base.when(self.playing, |d| {
                 d.child(

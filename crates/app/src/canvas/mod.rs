@@ -505,11 +505,10 @@ impl Canvas {
     }
 
     fn framing(&self, r: Rect) -> (XY, f32) {
-        let center = self.center();
         let w = (self.size.0 - self.inspector_width() - 164.).max(120.);
         let h = (self.size.1 - 166.).max(120.);
         let scale = (w / r.w).min(h / (r.h + HEAD)).clamp(0.05, 1.);
-        ((center.0 - (r.x + r.w / 2.) * scale, center.1 - (r.y + r.h / 2.) * scale), scale)
+        self.frame_camera(r, scale)
     }
 
     fn zoom(&mut self, pos: XY, scale: f32, cx: &mut Context<Self>) {

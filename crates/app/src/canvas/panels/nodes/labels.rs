@@ -1,6 +1,7 @@
 //! 节点列表和查找共用的生成标签与提示词
 
 use super::*;
+use crate::canvas::edit::translated;
 
 fn field<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
@@ -52,12 +53,6 @@ pub(super) fn variations(nodes: &[Value]) -> HashSet<&str> {
         }
     }
     variants
-}
-
-fn translated(prefix: &str, operation: &str, fallback: &str) -> String {
-    let key = format!("{prefix}.{operation}");
-    let text = t(&key);
-    if text == key { t(fallback) } else { text }
 }
 
 pub(super) fn label(canvas: &Canvas, node: &Value, variation: bool) -> String {

@@ -92,11 +92,18 @@ impl Line {
         };
         let [a, c, d, b] = self.start;
         let (left, right) = (a.0.min(b.0), a.0.max(b.0));
-        if self.end.is_none() && !self.skipped && a.1 == b.1 && (left..=right).contains(&c.0) && (left..=right).contains(&d.0) {
-            window.paint_quad(fill(Bounds::new(at((left, a.1 - stroke * 0.5)), size(px(right - left), px(stroke))), color));
-        } else {
-            self.paint_curve(origin, color, stroke, window);
+        let straight = self.end.is_none() && !self.skipped && a.1 == b.1 && (left..=right).contains(&c.0) && (left..=right).contains(&d.0);
+        let mut draw = |width: f32, color: Rgba| {
+            if straight {
+                window.paint_quad(fill(Bounds::new(at((left, a.1 - width * 0.5)), size(px(right - left), px(width))), color));
+            } else {
+                self.paint_curve(origin, color, width, window);
+            }
+        };
+        if self.active && !self.skipped {
+            draw(stroke + 6., p.accent.opacity(0.12));
         }
+        draw(stroke, color);
         let (x, y) = self.end.unwrap_or(self.start)[3];
         window.paint_quad(fill(Bounds::new(at((x - 3., y - 3.)), size(px(6.), px(6.))), color).corner_radii(px(3.)));
     }
@@ -200,7 +207,13 @@ fn chain<'a>(parents: &HashMap<&'a str, &'a str>, selection: &'a [String]) -> Ha
     lit
 }
 impl Canvas {
-    pub(super) fn edges(&self, preview: Option<Rect>, p: Palette, cx: &Context<Self>) -> (Vec<Line>, Vec<AnyElement>) {
+    pub(super) fn edges(
+        &self,
+        preview: Option<Rect>,
+        landing: Option<Rect>,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> (Vec<Line>, Vec<AnyElement>) {
         let screen = |r: Rect| {
             let (x, y) = self.screen(r.x, r.y);
             Rect { x, y, w: r.w * self.scale, h: r.h * self.scale }
@@ -208,7 +221,7 @@ impl Canvas {
         let mut grid = Grid { cells: HashMap::new(), view: Rect { x: 0., y: 0., w: self.size.0, h: self.size.1 } };
         for node in &self.nodes {
             let Some(&rect) = self.boxes.get(key(node)) else { continue };
-            let head = if self.card_header(node, rect) { HEAD } else { 0. };
+            let head = self.header_height(node, rect);
             let r = screen(rect);
             grid.insert(Rect { y: r.y - head, h: r.h + head, ..r });
         }
@@ -336,13 +349,33 @@ impl Canvas {
                 lines.push(line);
             }
         }
-        if let Some(Drag::Wire { source, end, port: origin, left: toward_left, .. }) = &self.drag
+        if let Some(Drag::Wire { source, end, port: origin, left: toward_left, moved: true, .. }) = &self.drag
             && let Some(r) = self.boxes.get(source)
         {
             let left = *origin == surface::Port::Input;
-            let a = port(screen(*r), left);
-            let b = preview.map_or_else(|| self.screen(end.0, end.1), |r| port(screen(r), !toward_left));
-            lines.push(Line::new(a, b, if left { -1. } else { 1. }, self.scale, true, true));
+            let source = screen(*r);
+            let a = match origin {
+                surface::Port::First => (source.x + source.w / 2., source.y),
+                surface::Port::Last => (source.x + source.w / 2., source.y + source.h),
+                _ => port(source, left),
+            };
+            let (b, enter_left) = if let Some(target) = landing.map(screen) {
+                let enter_left = target.x + target.w / 2. >= source.x + source.w / 2.;
+                (port(target, enter_left), enter_left)
+            } else if let Some(target) = preview.map(screen) {
+                (port(target, !toward_left), !toward_left)
+            } else {
+                (self.screen(end.0, end.1), !left)
+            };
+            let mut wire = Line::new(a, b, if enter_left { 1. } else { -1. }, self.scale, true, landing.is_none());
+            if matches!(origin, surface::Port::First | surface::Port::Last) {
+                let dir = if *origin == surface::Port::First { -1. } else { 1. };
+                wire.start[1] = (a.0, a.1 + dir * (60. * self.scale).max((b.1 - a.1).abs() * 0.5));
+            } else if left == enter_left {
+                // 两端位于同一侧，起点的切线仍朝卡片外
+                wire.start[1].0 = 2. * a.0 - wire.start[1].0;
+            }
+            lines.push(wire);
         }
         (lines, labels)
     }

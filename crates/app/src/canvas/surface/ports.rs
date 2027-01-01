@@ -22,13 +22,11 @@ impl Port {
         }
     }
 
-    fn bounds(self, w: f32, h: f32, offset: f32) -> Rect {
+    fn bounds(self, w: f32, h: f32, offset: f32, factor: f32) -> Rect {
         let (x, y) = self.center(w, h, offset);
-        if offset == 0. {
-            return Rect { x: x - 10., y: y - 10., w: 20., h: 20. };
-        }
-        let gap = (offset - 12.).max(0.);
-        let mut rect = Rect { x: x - 12., y: y - 12., w: 24., h: 24. };
+        let half = if offset == 0. { 10. * factor } else { 12. * factor };
+        let gap = (offset - half).max(0.);
+        let mut rect = Rect { x: x - half, y: y - half, w: 2. * half, h: 2. * half };
         match self {
             Self::Input => rect.w += gap,
             Self::Output => {
@@ -47,11 +45,23 @@ impl Port {
 
 impl Canvas {
     pub(super) fn card_ports(&self, node: &Value) -> bool {
-        !self.read_only && self.scale > 0.12 && node["kind"] != "tool" && node["upload"]["output"]["pending"] != true
+        !self.read_only
+            && self.scale > 0.12
+            && node["kind"] != "tool"
+            && node["upload"]["output"]["pending"] != true
+            && !self.hand
+            && !self.space
+            && !self.commenting()
+            && !self.editing_body(node)
+            && !self.renaming_node(node)
     }
 
     fn port_count(&self, node: &Value) -> usize {
-        if self.selected.len() > 1 && self.selected.last().is_some_and(|id| id == key(node)) { self.usable_selection() } else { 0 }
+        if self.node_ui_scale() == 1. && self.selected.len() > 1 && self.selected.last().is_some_and(|id| id == key(node)) {
+            self.usable_selection()
+        } else {
+            0
+        }
     }
 
     fn port_offset(&self, node: &Value, port: Port, count: usize) -> Option<f32> {
@@ -63,7 +73,7 @@ impl Canvas {
             _ => return None,
         }
         Some(if self.auto {
-            (self.scale * 32.).clamp(10., 24.)
+            (self.scale * 32.).clamp(10. * self.node_ui_scale(), 24.)
         } else if port == Port::Output && count > 1 {
             24.
         } else {
@@ -80,20 +90,48 @@ impl Canvas {
             return None;
         }
         let count = self.port_count(node);
+        let factor = self.node_ui_scale();
         Port::ALL
             .into_iter()
-            .find(|&port| self.port_offset(node, port, count).is_some_and(|offset| port.bounds(w, h, offset).contains((x, y))))
+            .find(|&port| self.port_offset(node, port, count).is_some_and(|offset| port.bounds(w, h, offset, factor).contains((x, y))))
     }
 
-    pub(super) fn draw_ports(&self, node: &Value, w: f32, h: f32, selected: bool, p: Palette) -> impl IntoIterator<Item = Div> {
+    pub(super) fn draw_ports(
+        &self,
+        node: &Value,
+        w: f32,
+        h: f32,
+        selected: bool,
+        target: bool,
+        p: Palette,
+    ) -> impl IntoIterator<Item = Stateful<Div>> {
         let count = self.port_count(node);
+        let factor = self.node_ui_scale();
         Port::ALL.into_iter().filter_map(move |port| {
             let offset = self.port_offset(node, port, count)?;
             let (x, y) = port.center(w, h, offset);
-            let hit = port.bounds(w, h, offset);
+            let hit = port.bounds(w, h, offset, factor);
             let badge = port == Port::Output && count > 1;
             let plus = self.auto || badge;
-            let size = if plus { 24. } else { 12. };
+            let active = matches!(&self.drag, Some(Drag::Wire { source, port: start, .. }) if source == key(node) && *start == port);
+            if self.drag.is_some() && !active && !target && !selected {
+                return None;
+            }
+            let show = selected || active || target;
+            let color = if active || target { p.accent } else { p.border_strong };
+            let hover_size = 15. * factor;
+            let size = if plus {
+                24. * factor
+            } else if active {
+                hover_size
+            } else {
+                12. * factor
+            };
+            let label = match port {
+                Port::Input if node["kind"] == "draft" => "canvas.wire.addInput",
+                Port::Input => "canvas.plus.newSource",
+                _ => "canvas.plus.continue",
+            };
             let button = div()
                 .absolute()
                 .top(px(y - hit.y - size / 2.))
@@ -101,20 +139,39 @@ impl Canvas {
                 .size(px(size))
                 .rounded_full()
                 .bg(p.surface)
-                .border_1()
-                .border_color(if selected { p.accent } else { p.border_strong })
+                .border_color(color)
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(plus, |d| d.child(icon("plus", 14, p.secondary)))
+                .when(!plus, |d| {
+                    d.border(px((2. * factor).max(1.))).when(self.drag.is_none(), |d| {
+                        d.group_hover("canvas-port", |s| {
+                            s.border_color(p.accent)
+                                .size(px(hover_size))
+                                .top(px(y - hit.y - hover_size / 2.))
+                                .left(px(x - hit.x - hover_size / 2.))
+                        })
+                    })
+                })
+                .when(plus, |d| {
+                    d.shadow(p.popover())
+                        .when(active, |d| d.bg(p.accent))
+                        .group_hover("canvas-port", |s| s.border_1().border_color(p.accent))
+                        .child(icon("plus", (16. * factor).round() as u32, if active { p.inverse } else { p.secondary }))
+                })
                 .when(badge, |d| {
                     d.child(
                         div()
                             .absolute()
-                            .top(px(-8.))
-                            .right(px(-9.))
+                            .top(px(-6.))
+                            .right(px(-6.))
+                            .h(px(16.))
+                            .min_w(px(16.))
+                            .h_flex()
+                            .justify_center()
+                            .items_center()
                             .rounded_full()
-                            .bg(p.accent)
+                            .bg(p.primary)
                             .text_color(p.inverse)
                             .t_label()
                             .px(px(4.))
@@ -123,13 +180,17 @@ impl Canvas {
                 });
             Some(
                 div()
+                    .id(("port", port as usize))
+                    .group("canvas-port")
                     .absolute()
                     .left(px(hit.x))
                     .top(px(hit.y))
                     .w(px(hit.w))
                     .h(px(hit.h))
-                    .cursor_pointer()
-                    .when(!selected, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.)).hover(|d| d.opacity(1.)))
+                    .when(!show, |d| d.opacity(0.).group_hover("canvas-card", |d| d.opacity(1.)).hover(|d| d.opacity(1.)))
+                    .when(self.drag.is_none(), |d| {
+                        d.cursor(if plus { CursorStyle::PointingHand } else { CursorStyle::Crosshair }).tooltip(ui::tooltip::text(t(label)))
+                    })
                     .child(button),
             )
         })

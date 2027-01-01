@@ -1,4 +1,4 @@
-//! 未选中且不显示名称的草稿，直接绘制卡片、文字与端口。点击与拖线共用画布的命中逻辑
+//! 拖线落点预览与缩小后的草稿
 
 use super::*;
 
@@ -12,7 +12,7 @@ pub(in crate::canvas) struct WirePreview {
 fn draft_icon(kind: &str) -> &'static str {
     match kind {
         "video" => "type-video",
-        "audio" => "music",
+        "audio" => "sound",
         _ => "type-image",
     }
 }
@@ -58,13 +58,15 @@ impl Canvas {
     pub(super) fn wire_card(&self, rect: Rect, glyph: &'static str, p: Palette) -> Div {
         let (x, y) = self.screen(rect.x, rect.y);
         let (w, h) = (rect.w * self.scale, rect.h * self.scale);
+        let factor = self.node_ui_scale();
+        let dot = 12. * factor;
         div()
             .absolute()
             .left(px(x))
             .top(px(y))
             .w(px(w))
             .h(px(h))
-            .rounded(px((14. * self.scale).clamp(5., 16.)))
+            .rounded(px(self.card_radius((w, h))))
             .bg(p.background)
             .border_2()
             .border_dashed()
@@ -76,49 +78,36 @@ impl Canvas {
             .children([0., w].map(|edge| {
                 div()
                     .absolute()
-                    .left(px(edge - 8.))
-                    .top(px(h / 2. - 8.))
-                    .size(px(12.))
+                    .left(px(edge - 2. - dot / 2.))
+                    .top(px(h / 2. - 2. - dot / 2.))
+                    .size(px(dot))
                     .rounded_full()
                     .bg(p.surface)
-                    .border_2()
+                    .border(px((2. * factor).max(1.)))
                     .border_color(p.border_strong)
             }))
     }
 }
 
-fn port(bounds: Bounds<Pixels>, right: bool) -> Bounds<Pixels> {
-    let side = px(if right { 20. } else { 10. });
-    let edge = if right { bounds.right() } else { bounds.left() };
-    Bounds::new(point(edge - side * 0.5, bounds.center().y - side * 0.5), size(side, side))
-}
-
-pub(super) fn draft(rect: Rect, text: String, scale: f32, ports: bool, auto: bool, p: Palette) -> AnyElement {
+pub(super) fn draft(rect: Rect, text: String, radius: f32, cursor: Option<CursorStyle>, p: Palette) -> AnyElement {
     canvas(
-        move |bounds, window, _| {
-            let body = (!auto).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
-            let ends = ports.then(|| {
-                [false, true].map(|right| {
-                    let area = port(bounds, right);
-                    let hit = (right || !auto).then(|| window.insert_hitbox(area, HitboxBehavior::Normal));
-                    (area, hit)
-                })
-            });
-            (body, ends)
-        },
-        move |bounds, (body, ends), window, cx| {
-            if let Some(body) = body {
-                window.set_cursor_style(CursorStyle::OpenHand, &body);
+        move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, body, window, cx| {
+            if let Some(cursor) = cursor {
+                window.set_cursor_style(cursor, &body);
             }
-            window.paint_drop_shadows(bounds, px(5.).into(), &p.tile());
-            window.paint_quad(fill(bounds, p.surface).corner_radii(px(5.)).border_widths(px(2.)).border_color(p.border));
-            let area = bounds.inset(px(2. + 24. * scale));
+            let corners = px(radius);
+            window.paint_quad(fill(bounds, p.background).corner_radii(corners));
+            window.paint_quad(outline(bounds, p.border_strong, BorderStyle::Dashed).corner_radii(corners));
+            let area = bounds.inset(px(3.));
             let mut run = window.text_style().to_run(text.len());
             run.color = p.secondary.into();
-            let lines = (f32::from(area.size.height) / 7.).ceil().max(1.) as usize;
+            let lines = (f32::from(area.size.height) / 7.).floor().max(1.) as usize;
             if let Ok(text) = window.text_system().shape_text(text.into(), px(5.), &[run], Some(area.size.width), Some(lines)) {
-                window.with_content_mask(Some(ContentMask { bounds: bounds.inset(px(2.)) }), |window| {
+                window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+                    let height = text.iter().map(|line| line.size(px(7.)).height).sum::<Pixels>();
                     let mut pos = area.origin;
+                    pos.y += ((area.size.height - height) * 0.5).max(px(0.));
                     for line in text {
                         let _ = line.paint(pos, px(7.), TextAlign::Left, Some(area), window, cx);
                         pos.y += line.size(px(7.)).height;
@@ -127,21 +116,6 @@ pub(super) fn draft(rect: Rect, text: String, scale: f32, ports: bool, auto: boo
                         }
                     }
                 });
-            }
-            if let Some(ends) = ends {
-                let center = ends[1].0.center();
-                for (rect, hit) in ends {
-                    if let Some(hit) = hit {
-                        window.set_cursor_style(CursorStyle::PointingHand, &hit);
-                    }
-                    window.paint_quad(
-                        fill(rect, p.surface).corner_radii(rect.size.width * 0.5).border_widths(px(1.)).border_color(p.border_strong),
-                    );
-                }
-                for (w, h) in [(1., 9.), (9., 1.)] {
-                    let pos = center - point(px(w * 0.5), px(h * 0.5));
-                    window.paint_quad(fill(Bounds::new(pos, size(px(w), px(h))), p.secondary));
-                }
             }
         },
     )

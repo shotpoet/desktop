@@ -43,9 +43,8 @@ impl Canvas {
         self.viewport_changed(cx);
     }
 
-    pub(in crate::canvas) fn locate_node(&mut self, node: Rect) {
-        let mut areas = vec![self.overlay_area()];
-        let list = (self.panel == Some(Panel::Nodes)).then(|| self.flyout_rect(Panel::Nodes));
+    fn uncovered(&self, area: Rect, list: Option<Rect>) -> Vec<Rect> {
+        let mut areas = vec![area];
         for cover in [list, self.map_bounds(), self.floating_tools(), self.group_cover()].into_iter().flatten() {
             let mut free = Vec::new();
             for area in areas {
@@ -57,6 +56,41 @@ impl Canvas {
             }
             areas = free;
         }
+        areas
+    }
+
+    /// 取景优先使用整个画布，面板遮住节点时才在空余区域里居中
+    pub(in crate::canvas) fn frame_camera(&self, rect: Rect, limit: f32) -> (XY, f32) {
+        let mut area = self.overlay_area();
+        let top = area.y.max(48.);
+        area.h -= top - area.y;
+        area.y = top;
+        let scale = |a: &Rect| ((a.w - 2. * MARGIN) / rect.w).min((a.h - HEAD - 2. * MARGIN) / rect.h).clamp(0.05, limit);
+        let centered = |a: Rect| {
+            let z = scale(&a);
+            let x = a.x + a.w * 0.5 - (rect.x + rect.w * 0.5) * z;
+            let y = a.y + (a.h + HEAD) * 0.5 - (rect.y + rect.h * 0.5) * z;
+            ((x, y), z)
+        };
+        let ((x, y), z) = centered(area);
+        let covers = [self.map_bounds(), self.floating_tools(), self.group_cover()];
+        let obscured = self.boxes.values().any(|r| {
+            let card = Rect { x: x + r.x * z, y: y + r.y * z - HEAD, w: r.w * z, h: r.h * z + HEAD };
+            rect.contains((r.x + r.w * 0.5, r.y + r.h * 0.5)) && covers.iter().flatten().any(|cover| cover.overlaps(card))
+        });
+        if !obscured {
+            return ((x, y), z);
+        }
+        let best = self
+            .uncovered(area, None)
+            .into_iter()
+            .max_by(|a, b| scale(a).total_cmp(&scale(b)).then_with(|| (a.w * a.h).total_cmp(&(b.w * b.h))));
+        centered(best.unwrap_or(area))
+    }
+
+    pub(in crate::canvas) fn locate_node(&mut self, node: Rect) {
+        let list = (self.panel == Some(Panel::Nodes)).then(|| self.flyout_rect(Panel::Nodes));
+        let mut areas = self.uncovered(self.overlay_area(), list);
         if areas.is_empty() {
             self.panel = None;
             areas.push(self.overlay_area());

@@ -26,7 +26,7 @@ pub(super) fn toggle() -> Vec<(String, Value)> {
     vec![(t("composer.on"), json!(true)), (t("composer.off"), json!(false))]
 }
 
-pub(super) fn quality_label(value: &str) -> String {
+pub(in crate::canvas) fn quality_label(value: &str) -> String {
     match value {
         "max" | "xhigh" | "high" | "medium" | "low" => t(&format!("composer.quality.{value}")),
         _ => value.to_owned(),

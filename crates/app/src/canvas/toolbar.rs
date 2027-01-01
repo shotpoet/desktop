@@ -97,19 +97,9 @@ impl Canvas {
         if self.tools.pinned("bottom") { 68. } else { EDGE }
     }
 
-    /// 双击放大到可见区域中央，避开停靠工具栏、节点标题和底部控件
+    /// 双击放大到可见区域中央
     pub(super) fn focus_card(&mut self, rect: Rect, cx: &mut Context<Self>) {
-        let (width, height) = self.visible_size();
-        let left = if self.tools.pinned("left") { EDGE + CROSS + 16. } else { 40. };
-        let right = if self.tools.pinned("right") { EDGE + CROSS + 16. } else { 40. };
-        let top = if self.tools.pinned("top") { TOP + CROSS + HEAD + 8. } else { 80. };
-        let bottom = if self.tools.pinned("bottom") { EDGE + CROSS + 72. } else { 80. };
-        let scale = ((width - left - right) / rect.w).min((height - top - bottom) / rect.h).clamp(0.05, 2.);
-        let x = width - rect.w * scale;
-        let y = height - rect.h * scale;
-        let camera =
-            ((x / 2.).clamp(left, (x - right).max(left)) - rect.x * scale, (y / 2.).clamp(top, (y - bottom).max(top)) - rect.y * scale);
-        self.glide_to((camera, scale), cx);
+        self.glide_to(self.frame_camera(rect, 2.), cx);
     }
 
     /// 浮层避开停靠工具栏、属性面板和底部缩放按钮

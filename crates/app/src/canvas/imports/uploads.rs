@@ -499,11 +499,8 @@ impl Canvas {
             return None;
         }
         let name = item.file.name.clone();
-        let glyph = match media(&item.node) {
-            "video" => "type-video",
-            "audio" => "music",
-            _ => "type-image",
-        };
+        let glyph = surface::node_icon(&item.node);
+        let radius = px(self.card_radius((w, h)));
         let preview = self.imports.preview(id);
         let face = if let Some(reason) = reason {
             let (retry, remove) = (id.to_owned(), id.to_owned());
@@ -545,7 +542,7 @@ impl Canvas {
             div()
                 .size_full()
                 .relative()
-                .children(preview.map(|image| img(image).object_fit(ObjectFit::Contain).size_full()))
+                .children(preview.map(|image| img(image).object_fit(ObjectFit::Contain).size_full().rounded(radius)))
                 .when(w >= 44. && h >= 28., |face| {
                     face.child(
                         div().absolute().inset_0().flex().items_center().justify_center().child(
@@ -580,12 +577,11 @@ impl Canvas {
                 .child(
                     div()
                         .size_full()
-                        .rounded(px((14. * self.scale).clamp(5., 16.)))
+                        .rounded(radius)
                         .overflow_hidden()
                         .bg(p.surface)
                         .shadow(p.tile())
-                        .border_2()
-                        .border_color(if failed { p.warning } else { p.border })
+                        .when(failed, |d| d.border_2().border_color(p.warning))
                         .child(face),
                 )
                 .when(w > 52., |card| {
@@ -596,11 +592,12 @@ impl Canvas {
                             .w_full()
                             .h(px(HEAD))
                             .h_flex()
+                            .px(px(2.))
                             .gap(px(6.))
                             .items_center()
-                            .text_color(p.secondary)
+                            .text_color(p.primary)
                             .t_caption_strong()
-                            .child(icon(glyph, 14, p.tertiary))
+                            .child(icon(glyph, 16, p.tertiary))
                             .child(div().flex_1().min_w_0().truncate().child(label)),
                     )
                 })

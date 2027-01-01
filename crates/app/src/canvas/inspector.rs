@@ -47,6 +47,7 @@ pub(super) mod sources;
 mod stale;
 pub(super) mod stills;
 pub(super) mod wiring;
+pub(super) use controls::quality_label;
 pub(super) use launch::{Bypass, Launch};
 pub(super) use motion::Source as MotionSource;
 
@@ -247,6 +248,23 @@ impl Edit {
 }
 
 impl Canvas {
+    pub(super) fn card_draft<'a>(&'a self, node: &'a Value) -> &'a Value {
+        if node["kind"] == "draft"
+            && let Some(edit) = self.inspector.active.iter().chain(&self.inspector.held).find(|edit| {
+                edit.matches(node) && edit.save_error.is_none() && (edit.saving > 0 || edit.value["draft"] != edit.base["draft"])
+            })
+        {
+            return &edit.value["draft"];
+        }
+        &node["draft"]
+    }
+
+    pub(super) fn editing_body(&self, node: &Value) -> bool {
+        self.inspector
+            .inline
+            .is_some_and(|id| self.inspector.active.as_ref().is_some_and(|edit| edit.editor.entity_id() == id && edit.matches(node)))
+    }
+
     fn generation_author(&mut self, node: &Value, cx: &mut Context<Self>) -> Option<String> {
         if self.guest || self.store.read(cx).account.workspace.is_none() {
             return None;
@@ -452,10 +470,7 @@ impl Canvas {
             if let Some(rename) = &edit.rename {
                 match event {
                     InputEvent::Change => edit.value["name"] = json!(rename.value(&input.read(cx).value())),
-                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
-                        this.finish_node_name(false, window, cx);
-                        this.focus.focus(window, cx);
-                    }
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => this.leave_node_name(false, window, cx),
                     InputEvent::Blur => this.finish_node_name(false, window, cx),
                     _ => {}
                 }
