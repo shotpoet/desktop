@@ -106,6 +106,28 @@ pub fn sunken_search(id: &'static str, state: &Entity<InputState>, width: Option
         .child(div().flex_1().min_w_0().ml(px(-2.)).child(Input::new(state).appearance(false).bordered(false).focus_bordered(false)))
 }
 
+/// 弹窗里的筛选按钮：高 36、圆角 8、无描边，右侧为展开箭头
+pub fn dropdown(id: &'static str, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .h(px(36.))
+        .h_flex()
+        .items_center()
+        .gap(px(6.))
+        .pl(px(12.))
+        .pr(px(8.))
+        .rounded(px(8.))
+        .bg(p.well())
+        .t_body()
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(|field| field.bg(p.surface_hover))
+        .child(label.into())
+        .child(icon("chevron-down", 16, p.primary))
+}
+
 /// 弹层里的搜索框：高 36、圆角 8、1px 描边
 pub fn lined_search(id: &'static str, state: &Entity<InputState>, p: Palette) -> Stateful<Div> {
     sunken_search(id, state, None, p)
@@ -129,6 +151,7 @@ pub struct Sheet {
     on_ok: Act,
     on_close: Act,
     focus: FocusHandle,
+    tall: bool,
 }
 
 impl Sheet {
@@ -151,6 +174,7 @@ impl Sheet {
             on_ok: Rc::new(|_, _| {}),
             on_close: Rc::new(on_close),
             focus,
+            tall: false,
         }
     }
 
@@ -158,6 +182,12 @@ impl Sheet {
         self.tabs = labels;
         self.tab = selected;
         self.on_tab = Rc::new(on_tab);
+        self
+    }
+
+    /// 官方素材库的页签行高 68，其余为 60
+    pub fn tall(mut self, tall: bool) -> Self {
+        self.tall = tall;
         self
     }
 
@@ -206,23 +236,32 @@ impl Sheet {
             .text_color(p.primary)
             .shadow(p.popover())
             .child(
-                div().flex_none().h(px(60.)).px(px(INSET)).pt(px(12.)).h_flex().items_start().justify_between().child(tabs).child(
-                    div()
-                        .id("sheet-close")
-                        .mt(px(4.))
-                        .size(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .hover(|button| button.bg(p.surface_hover))
-                        .child(icon("close", 16, p.primary))
-                        .on_click(move |_, window, cx| close(window, cx)),
-                ),
+                div()
+                    .flex_none()
+                    .h(px(if self.tall { 68. } else { 60. }))
+                    .px(px(INSET))
+                    .pt(px(12.))
+                    .h_flex()
+                    .items_start()
+                    .justify_between()
+                    .child(tabs)
+                    .child(
+                        div()
+                            .id("sheet-close")
+                            .mt(px(4.))
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|button| button.bg(p.surface_hover))
+                            .child(icon("close", 16, p.primary))
+                            .on_click(move |_, window, cx| close(window, cx)),
+                    ),
             )
             .when(!self.bar.is_empty(), |panel| {
-                panel.child(div().flex_none().px(px(INSET)).pb(px(INSET)).h_flex().items_center().gap(px(12.)).children(self.bar))
+                panel.child(div().flex_none().px(px(INSET)).pb(px(INSET)).h_flex().items_center().gap(px(8.)).children(self.bar))
             })
             .child(div().id("sheet-body").flex_1().min_h_0().px(px(INSET)).pb(px(8.)).overflow_y_scroll().child(self.body))
             .child(
@@ -248,10 +287,12 @@ pub struct Tile {
     size: (f32, f32),
     picture: AnyElement,
     label: Option<SharedString>,
+    title: Option<(SharedString, Option<SharedString>, f32)>,
     caption: Option<SharedString>,
     swatches: Option<[u32; 5]>,
     selected: bool,
     badge: Option<AnyElement>,
+    corner: Option<AnyElement>,
 }
 
 impl Tile {
@@ -261,15 +302,23 @@ impl Tile {
             size,
             picture: picture.into_any_element(),
             label: None,
+            title: None,
             caption: None,
             swatches: None,
             selected: false,
             badge: None,
+            corner: None,
         }
     }
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// 图片下方的名称与说明，`gap` 为与图片的距离
+    pub fn title(mut self, name: impl Into<SharedString>, note: Option<String>, gap: f32) -> Self {
+        self.title = Some((name.into(), note.map(SharedString::from), gap));
         self
     }
 
@@ -292,6 +341,12 @@ impl Tile {
     /// 图片左下角的标记
     pub fn badge(mut self, badge: Option<impl IntoElement>) -> Self {
         self.badge = badge.map(IntoElement::into_any_element);
+        self
+    }
+
+    /// 图片左上角的按钮
+    pub fn corner(mut self, corner: impl IntoElement) -> Self {
+        self.corner = Some(corner.into_any_element());
         self
     }
 
@@ -361,6 +416,7 @@ impl Tile {
                             }))
                     }))
                     .children(self.badge.map(|badge| div().absolute().left(px(8.)).bottom(px(8.)).child(badge)))
+                    .children(self.corner.map(|corner| div().absolute().left(px(8.)).top(px(8.)).child(corner)))
                     .child(div().absolute().inset_0().rounded(px(12.)).border(px(4.)).border_color(p.surface).opacity(on))
                     .child(div().absolute().inset_0().rounded(px(12.)).border_2().border_color(p.primary).opacity(on))
                     .child(
@@ -382,6 +438,16 @@ impl Tile {
             )
             .children(self.label.map(|label| {
                 div().w_full().truncate().text_center().text_size(px(13.)).line_height(px(20.)).font_weight(FontWeight::MEDIUM).child(label)
+            }))
+            .children(self.title.map(|(name, note, gap)| {
+                div()
+                    .w_full()
+                    .v_flex()
+                    .gap(px(4.))
+                    .mt(px(gap - 8.))
+                    .text_center()
+                    .child(div().w_full().truncate().t_body().font_weight(FontWeight::MEDIUM).child(name))
+                    .children(note.map(|note| div().w_full().truncate().t_caption().text_color(p.secondary).child(note)))
             }))
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |state, cx| {

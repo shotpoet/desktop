@@ -56,6 +56,8 @@ pub(super) struct Imports {
     picker: Option<Target>,
     /// 下一批上传的第一张图片作为脚本里某个角色或场景的设定图
     part: Option<(String, String)>,
+    /// 下一批上传为官方角色：以文件名命名，只作参考图
+    cast: bool,
     pub(super) ready: Vec<Attachment>,
     uploads: uploads::Uploads,
 }
@@ -173,6 +175,14 @@ impl Canvas {
         let Some(target) = self.selected.first().and_then(|id| self.input_target(id, false)) else { return };
         self.imports.picker = Some(target);
         self.pick_files(true, cx);
+    }
+
+    /// 上传官方角色的图片，放在选中的草稿旁并接为参考图
+    pub(super) fn cast_files(&mut self, files: Vec<UploadFile>, cx: &mut Context<Self>) {
+        let Some(target) = self.selected.first().and_then(|id| self.input_target(id, false)) else { return };
+        let (x, y) = self.center();
+        self.imports.cast = true;
+        self.upload_at(files, self.world(x, y), Some(target), None, cx);
     }
 
     pub(super) fn finish_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {

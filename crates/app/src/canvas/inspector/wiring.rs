@@ -365,7 +365,8 @@ impl Canvas {
             "image" => "ref",
             _ => return Err(t("canvas.wire.refused")),
         };
-        let still = !video && matches_role(from, "ref", result);
+        // 已注明用作参考的图片不充当首帧
+        let still = !video && link["role"] != "ref" && matches_role(from, "ref", result);
         self.append_role(value, link, role, still, cx)
     }
 

@@ -11,6 +11,7 @@ pub(super) use watch::Watch;
 
 use super::inspector::sources::{matches_role, primary_input};
 use super::*;
+use crate::store::chat::FileKind;
 use shotpoet_core::api::models::{InputMode, Kind};
 
 fn nonempty(v: &Value) -> Option<&str> {
@@ -31,6 +32,14 @@ pub(super) fn output_matches(out: &Value, query: &str) -> bool {
     ["id", "title", "label"].into_iter().any(|k| out[k].as_str().is_some_and(|s| s.to_lowercase().contains(query)))
 }
 
+/// 去掉图片、视频与音频文件名的扩展名
+fn stem(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() && !matches!(FileKind::of(name, ""), None | Some(FileKind::Text)) => stem,
+        _ => name,
+    }
+}
+
 pub(super) fn custom_title(n: &Value) -> Option<&str> {
     if n["cut"].is_object() {
         return nonempty(&n["cut"]["name"]);
@@ -42,7 +51,8 @@ pub(super) fn custom_title(n: &Value) -> Option<&str> {
         let upload = &n["upload"];
         return [&upload["output"]["label"], &upload["generation"]["title"], &upload["output"]["title"], &upload["title"]]
             .into_iter()
-            .find_map(nonempty);
+            .find_map(nonempty)
+            .map(stem);
     }
     if n["kind"] == "script" {
         return nonempty(&n["script"]["title"]);

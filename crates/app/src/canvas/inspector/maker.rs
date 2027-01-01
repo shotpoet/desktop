@@ -1,6 +1,7 @@
 //! 节点下方的浮动生成器：影视指导、参考、提示词、模型与参数。宽度固定，不随画布缩放
 
 mod guide;
+mod library;
 mod menus;
 
 use super::controls::label;
@@ -35,7 +36,7 @@ pub(in crate::canvas) struct Maker {
     popup: Option<menus::Popup>,
     frequent: bool,
     query: Option<Entity<InputState>>,
-    library: Option<(Entity<guide::Library>, [Subscription; 2])>,
+    library: Option<(Entity<library::Library>, [Subscription; 2])>,
     model: BoundsCell,
     params: BoundsCell,
     settings: BoundsCell,
@@ -185,7 +186,7 @@ impl Canvas {
         let images = &self.store.read(cx).images;
         let styles = self.store.read(cx).start.styles.as_deref().unwrap_or_default();
         div().h_flex().gap(px(8.)).children(Topic::all(edit.value["draft"]["kind"] == "video").iter().map(|&topic| {
-            let chosen = topic.chosen(prompt);
+            let chosen = topic.chosen(prompt).into_iter().next();
             let at = BoundsCell::default();
             let bounds = at.clone();
             let picture = chosen.as_deref().and_then(|name| match topic {
@@ -349,10 +350,24 @@ impl Canvas {
         )
     }
 
+    /// 可以标记的图片：节点自身的画面，没有画面时为第一张参考图
+    fn marked_source(&self, node: &Value, edit: &Edit) -> Option<String> {
+        let still = |node: &Value| media(node) == "image" && preview(node).is_some();
+        if still(node) {
+            return Some(key(node).to_owned());
+        }
+        array(&edit.value["inputs"])
+            .iter()
+            .map(|input| string(&input["node"]))
+            .find(|id| self.node(id).is_some_and(still))
+            .map(str::to_owned)
+    }
+
     fn maker_actions(&self, node: &Value, edit: &Edit, visual: bool, p: Palette, cx: &Context<Self>) -> Div {
         let draft = &edit.value["draft"];
         let inputs = self.accepts_inputs(node) && edit.save_error.is_none();
         let presets = visual && inputs;
+        let effects = Topic::Effect.chosen(&draft["prompt"]).len();
         let expanded = self.inspector.maker.expanded;
         div()
             .h_flex()
@@ -375,11 +390,25 @@ impl Canvas {
                         .on_click(cx.listener(|this, _, window, cx| this.type_trigger("/", window, cx))),
                 )
             })
-            .when(presets && draft["kind"] == "video", |d| {
-                d.child(
-                    chip("maker-characters", "mask-sm", t("desktop.canvas.maker.characters"), p)
-                        .on_click(cx.listener(|this, _, window, cx| this.type_trigger("@", window, cx))),
+            .when(presets && !draft["videoEdit"].is_object(), |d| {
+                let library = |topic: Topic| {
+                    cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| this.open_guide(topic, Bounds::default(), window, cx))
+                };
+                let label = Topic::Effect.label();
+                d.child(chip("maker-characters", "mask-sm", t("desktop.canvas.maker.characters"), p).on_click(library(Topic::Role))).child(
+                    chip("maker-effects", "wand", if effects > 0 { format!("{label} {effects}") } else { label }, p)
+                        .on_click(library(Topic::Effect)),
                 )
+            })
+            .when(presets && draft["kind"] == "image" && self.marked_source(node, edit).is_some(), |d| {
+                d.child(chip("maker-marks", "mark", t("desktop.canvas.maker.marks"), p).on_click(cx.listener(|this, _, window, cx| {
+                    let Some((node, edit)) = this.single_card().map(|(node, _)| node).zip(this.inspector.active.as_ref()) else { return };
+                    let Some(id) = this.marked_source(node, edit) else { return };
+                    if this.selected != [id.as_str()] {
+                        this.select(vec![id], cx);
+                    }
+                    this.open_marks(window, cx);
+                })))
             })
             .when(draft["kind"] == "video" || (!draft.is_null() && self.frame_ratio(&edit.value, cx).is_some()), |d| {
                 d.child(
@@ -594,7 +623,8 @@ impl Canvas {
             t("desktop.canvas.maker.imageHint")
         };
         let blank = edit.editor.read(cx).value().is_empty();
-        let mut input = Textarea::new(&edit.editor).appearance(false).bordered(false).p(px(0.)).h(px(prompt_height)).token(token_chip);
+        let mut input =
+            Textarea::new(&edit.editor).appearance(false).bordered(false).p(px(0.)).h(px(prompt_height + 16.)).token(token_chip);
         if visual {
             input = input.on_token_click(cx.listener(|this, event, window, cx| this.click_token(event, window, cx)));
         }
@@ -607,7 +637,8 @@ impl Canvas {
             .relative()
             .h(px(prompt_height))
             .when(blank, |d| d.child(div().absolute().top_0().left_0().right_0().t_body().text_color(p.disabled).child(hint)))
-            .child(input);
+            // 输入框自带左右 10、上下 8 的内边距，外移后文字与占位对齐
+            .child(div().absolute().top(px(-8.)).left(px(-10.)).right(px(-10.)).child(input));
         let notice = if conflict {
             Some(self.conflict(edit, cx).into_any_element())
         } else if bypass {

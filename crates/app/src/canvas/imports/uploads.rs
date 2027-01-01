@@ -36,6 +36,7 @@ struct Placeholder {
 struct Batch {
     id: u64,
     target: Option<Target>,
+    cast: bool,
     // 已在画布上的结果，按文件顺序
     links: BTreeMap<usize, Value>,
 }
@@ -209,6 +210,7 @@ impl Canvas {
         let held = self.imports.uploads.items.iter().map(|item| &item.node);
         let mut order = self.nodes.iter().chain(self.pending_nodes()).chain(held).filter_map(|n| n["order"].as_i64()).max().unwrap_or(0);
         let batch = self.imports.uploads.next;
+        let cast = std::mem::take(&mut self.imports.cast);
         let mut items = vec![];
         let mut pictures = vec![];
         for (index, (size, file)) in files.into_iter().enumerate() {
@@ -220,6 +222,10 @@ impl Canvas {
                 output["height"] = json!(h);
             }
             let mut node = json!({"key":new_key(),"kind":"asset","order":order,"inputs":[],"upload":{"kind":kind,"output":output}});
+            if cast {
+                node["name"] = json!(file.name.rsplit_once('.').map_or(file.name.as_str(), |(name, _)| name));
+                node["category"] = json!("character");
+            }
             if !self.auto {
                 let spot = self.import_spot(Rect::from_node(&node), origin, parent, wire, index == 0, &occupied);
                 node["x"] = json!(spot.x);
@@ -241,7 +247,7 @@ impl Canvas {
         }
         let uploads = &mut self.imports.uploads;
         uploads.next += 1;
-        uploads.batches.push(Batch { id: batch, target, links: BTreeMap::new() });
+        uploads.batches.push(Batch { id: batch, target, cast, links: BTreeMap::new() });
         uploads.items.append(&mut items);
         self.relayout();
         if let Some(rect) = last.and_then(|id| self.imports.uploads.boxes.get(&id)).copied() {
@@ -381,6 +387,11 @@ impl Canvas {
         item.refused = None;
         let batch = item.batch;
         let mut node = json!({"key":id,"kind":"asset","asset":asset,"order":item.node["order"],"inputs":[]});
+        for field in ["name", "category"] {
+            if item.node[field].is_string() {
+                node[field] = item.node[field].clone();
+            }
+        }
         if let Some(spot) = spot {
             node["x"] = json!(snap(spot.x));
             node["y"] = json!(snap(spot.y));
@@ -423,7 +434,10 @@ impl Canvas {
             if items.iter().any(|item| item.batch == batch.id && !matches!(item.state, State::Failed(_))) {
                 continue;
             }
-            let links: Vec<_> = std::mem::take(&mut batch.links).into_values().collect();
+            let mut links: Vec<_> = std::mem::take(&mut batch.links).into_values().collect();
+            if batch.cast {
+                links.iter_mut().for_each(|link| link["role"] = json!("ref"));
+            }
             if links.is_empty() {
                 continue;
             }

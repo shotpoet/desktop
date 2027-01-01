@@ -1,12 +1,9 @@
-//! 影视指导：风格、配色、构图、节奏与镜头。选择后在提示词中写入一行说明，顶部胶囊从提示词中读出当前选择
+//! 影视指导：风格、配色、构图、节奏、运镜与特效。选择后在提示词中写入一行说明，顶部胶囊从提示词中读出当前选择
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use shotpoet_core::api::library::UploadFile;
 
+use super::library::{Library, Picked};
 use super::*;
-use crate::pages::widgets::cover;
-use crate::ui::motion::enter;
-use crate::ui::paper::pulse;
-use crate::ui::picker::{GAP, INSET, Sheet, Tile, sunken_search};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(in crate::canvas) enum Topic {
@@ -15,10 +12,13 @@ pub(in crate::canvas) enum Topic {
     Composition,
     Pace,
     Camera,
+    Effect,
+    /// 官方角色，选中后作为参考图加入，不写入提示词
+    Role,
 }
 
 /// 配色的键与五个色样
-const PALETTES: [(&str, [u32; 5]); 12] = [
+pub(super) const PALETTES: [(&str, [u32; 5]); 12] = [
     ("jade", [0x091107, 0x072E15, 0x0C4C2C, 0x328B51, 0x70CA93]),
     ("rain", [0x040F13, 0x092732, 0x094657, 0x056F8C, 0x10B1CC]),
     ("lake", [0x02091A, 0x031C48, 0x0B3068, 0x2B548B, 0x6F9AC9]),
@@ -35,10 +35,58 @@ const PALETTES: [(&str, [u32; 5]); 12] = [
 const COMPOSITIONS: [&str; 12] =
     ["thirds", "symmetry", "diagonal", "horizon", "leading", "center", "triangle", "frame", "golden", "axis", "radial", "cross"];
 const PACES: [&str; 6] = ["slow", "steady", "building", "fast", "pause", "slowMotion"];
-const CAMERAS: [&str; 8] = ["static", "pushIn", "pullBack", "pan", "tracking", "orbit", "crane", "handheld"];
-const COLUMNS: f32 = 3.;
+const CAMERAS: [&str; 12] = [
+    "establishing",
+    "followBack",
+    "trackSide",
+    "aerial",
+    "lowAngle",
+    "highAngle",
+    "orbitLeft",
+    "orbitRight",
+    "footsteps",
+    "pushEyes",
+    "overShoulder",
+    "throughWindow",
+];
+/// 特效与所属分类
+pub(super) const EFFECTS: [(&str, &str); 18] = [
+    ("exposure", "material"),
+    ("butterflies", "particle"),
+    ("bubble", "dream"),
+    ("splash", "particle"),
+    ("trails", "light"),
+    ("float", "dream"),
+    ("shatter", "particle"),
+    ("prism", "light"),
+    ("popup", "dream"),
+    ("wave", "dream"),
+    ("freeze", "particle"),
+    ("papercut", "material"),
+    ("stars", "light"),
+    ("painting", "material"),
+    ("doorway", "light"),
+    ("melt", "material"),
+    ("rush", "light"),
+    ("moonrise", "dream"),
+];
+/// 官方角色与性别、年龄段、文化区域
+pub(super) const ROLES: [(&str, [&str; 3]); 12] = [
+    ("recordist", ["female", "young", "eastAsia"]),
+    ("keeper", ["male", "senior", "africa"]),
+    ("magician", ["female", "young", "eastAsia"]),
+    ("chef", ["male", "middle", "eastAsia"]),
+    ("florist", ["female", "senior", "eastAsia"]),
+    ("saxophonist", ["male", "middle", "middleEast"]),
+    ("astronomer", ["female", "young", "africa"]),
+    ("kitemaker", ["male", "middle", "eastAsia"]),
+    ("mechanic", ["female", "young", "europe"]),
+    ("diver", ["male", "senior", "europe"]),
+    ("puppeteer", ["female", "young", "eastAsia"]),
+    ("observer", ["male", "young", "eastAsia"]),
+];
 /// 最近使用保留的数量
-const RECENT: usize = 12;
+const RECENT: usize = 24;
 
 impl Topic {
     pub(super) fn all(video: bool) -> &'static [Topic] {
@@ -53,6 +101,8 @@ impl Topic {
             Topic::Composition => "composition",
             Topic::Pace => "pace",
             Topic::Camera => "camera",
+            Topic::Effect => "effect",
+            Topic::Role => "role",
         }
     }
 
@@ -60,64 +110,111 @@ impl Topic {
         t(&format!("desktop.guide.{}.label", self.id()))
     }
 
+    /// 素材库里的名称
+    pub(super) fn shelf(self) -> String {
+        if self == Topic::Camera { t("desktop.guide.camera.shelf") } else { self.label() }
+    }
+
     /// 写入提示词的一行的开头，例如「画面配色：」
     fn lead(self) -> String {
         t(&format!("desktop.guide.{}.lead", self.id()))
     }
 
-    fn keys(self) -> Vec<&'static str> {
+    pub(super) fn keys(self) -> Vec<&'static str> {
         match self {
             Topic::Style => vec![],
             Topic::Palette => PALETTES.iter().map(|(key, _)| *key).collect(),
             Topic::Composition => COMPOSITIONS.to_vec(),
             Topic::Pace => PACES.to_vec(),
             Topic::Camera => CAMERAS.to_vec(),
+            Topic::Effect => EFFECTS.iter().map(|(key, _)| *key).collect(),
+            Topic::Role => ROLES.iter().map(|(key, _)| *key).collect(),
         }
     }
 
-    fn name(self, key: &str) -> String {
+    pub(super) fn name(self, key: &str) -> String {
         t(&format!("desktop.guide.{}.{key}", self.id()))
     }
 
-    /// 提示词里这一项的范围与名称
-    fn find(self, text: &str) -> Option<(std::ops::Range<usize>, String)> {
+    /// 名称后的说明：运镜与特效为写入提示词的描述，角色为职业
+    pub(super) fn note(self, key: &str) -> Option<String> {
+        matches!(self, Topic::Camera | Topic::Effect | Topic::Role).then(|| t(&format!("desktop.guide.{}.{key}Note", self.id())))
+    }
+
+    /// 可以同时选择多项
+    pub(super) fn multiple(self) -> bool {
+        matches!(self, Topic::Effect | Topic::Role)
+    }
+
+    /// 提示词里这一行的范围与其中的名称
+    fn find(self, text: &str) -> Option<(std::ops::Range<usize>, Vec<String>)> {
         let lead = self.lead();
         let start = text.find(&lead)?;
         let rest = &text[start + lead.len()..];
-        let end = rest.find(['。', '\n', '；']).unwrap_or(rest.len());
-        let name = rest[..end].split(['（', '(']).next().unwrap_or_default().trim().to_owned();
-        let stop = start + lead.len() + end + if rest[end..].starts_with('。') { '。'.len_utf8() } else { 0 };
-        (!name.is_empty()).then_some((start..stop, name))
+        let end = rest.find(['。', '\n']).or_else(|| rest.find(". ")).unwrap_or(rest.trim_end_matches('.').len());
+        let tail = rest[end..].chars().next().filter(|c| matches!(c, '。' | '.')).map_or(0, char::len_utf8);
+        let (mut depth, mut names) = (0, vec![String::new()]);
+        for c in rest[..end].chars() {
+            match c {
+                '（' | '(' => depth += 1,
+                '）' | ')' => depth -= 1,
+                '、' | '；' | ';' if depth == 0 => names.push(String::new()),
+                _ if depth == 0 => names.last_mut().unwrap().push(c),
+                _ => {}
+            }
+        }
+        let names: Vec<_> = names.iter().map(|name| name.trim().to_owned()).filter(|name| !name.is_empty()).collect();
+        (!names.is_empty()).then_some((start..start + lead.len() + end + tail, names))
     }
 
-    fn line(self, name: &str) -> String {
-        let mut line = format!("{}{name}", self.lead());
-        if let Some((_, colors)) = PALETTES.iter().find(|(key, _)| self == Topic::Palette && self.name(key) == name) {
-            let colors: Vec<_> = colors.iter().map(|color| format!("#{color:06X}")).collect();
-            line.push_str(&format!("（{}）", colors.join(" ")));
-        }
-        line.push('。');
-        line
+    /// 写入提示词的一行，括号里为色值或画面说明
+    pub(super) fn line(self, names: &[String]) -> String {
+        let lead = self.lead();
+        let wide = lead.ends_with('：');
+        let items: Vec<_> = names
+            .iter()
+            .map(|name| {
+                let key = self.keys().into_iter().find(|key| self.name(key) == *name);
+                let note = match PALETTES.iter().find(|(other, _)| self == Topic::Palette && Some(*other) == key) {
+                    Some((_, colors)) => Some(colors.iter().map(|color| format!("#{color:06X}")).collect::<Vec<_>>().join(" ")),
+                    None => key.and_then(|key| self.note(key)),
+                };
+                match note {
+                    Some(note) if wide => format!("{name}（{note}）"),
+                    Some(note) => format!("{name} ({note})"),
+                    None => name.clone(),
+                }
+            })
+            .collect();
+        format!("{lead}{}{}", items.join(if wide { "、" } else { "; " }), if wide { "。" } else { "." })
     }
 
     /// 提示词中当前选择的名称
-    pub(super) fn chosen(self, prompt: &Value) -> Option<String> {
-        array(prompt).iter().filter_map(Value::as_str).find_map(|text| self.find(text)).map(|(_, name)| name)
+    pub(super) fn chosen(self, prompt: &Value) -> Vec<String> {
+        array(prompt).iter().filter_map(Value::as_str).find_map(|text| self.find(text)).map(|(_, names)| names).unwrap_or_default()
     }
 
-    /// 已选项的缩略图在应用资源里的路径
-    pub(super) fn picture(self, name: &str) -> Option<String> {
-        if !matches!(self, Topic::Palette | Topic::Composition) {
-            return None;
+    /// 应用资源里的图片路径
+    pub(super) fn art(self, key: &str) -> Option<String> {
+        match self {
+            Topic::Palette | Topic::Composition => Some(format!("guide/{key}.webp")),
+            Topic::Camera => Some(format!("guide/moves/{key}.webp")),
+            Topic::Effect => Some(format!("guide/effects/{key}.webp")),
+            Topic::Role => Some(format!("guide/roles/{key}.webp")),
+            _ => None,
         }
-        self.keys().into_iter().find(|key| self.name(key) == name).map(|key| format!("guide/{key}.webp"))
+    }
+
+    /// 已选项的缩略图
+    pub(super) fn picture(self, name: &str) -> Option<String> {
+        self.keys().into_iter().find(|key| self.name(key) == name).and_then(|key| self.art(key))
     }
 }
 
-/// 替换提示词中的一项，`name` 为空时移除
-fn written(topic: Topic, prompt: &Value, name: Option<&str>) -> Value {
+/// 替换提示词中的一行，`names` 为空时移除
+fn written(topic: Topic, prompt: &Value, names: &[String]) -> Value {
     let mut parts = array(prompt).to_vec();
-    let mut line = name.map(|name| topic.line(name));
+    let mut line = (!names.is_empty()).then(|| topic.line(names));
     for part in &mut parts {
         let Some(text) = part.as_str() else { continue };
         let Some((range, _)) = topic.find(text) else { continue };
@@ -148,141 +245,8 @@ fn written(topic: Topic, prompt: &Value, name: Option<&str>) -> Value {
     Value::Array(parts)
 }
 
-/// 确认了一项，取消选择时为空
-pub(super) struct Picked(Option<String>);
-
-pub(super) struct Library {
-    store: Entity<AppStore>,
-    topic: Topic,
-    picked: Option<String>,
-    recent: Vec<String>,
-    tab: usize,
-    query: Entity<InputState>,
-    focus: FocusHandle,
-}
-
-impl EventEmitter<Picked> for Library {}
-impl EventEmitter<DismissEvent> for Library {}
-
-impl Library {
-    fn accept(&mut self, cx: &mut Context<Self>) {
-        cx.emit(Picked(self.picked.clone()));
-        cx.emit(DismissEvent);
-    }
-}
-
-impl Render for Library {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = cx.theme();
-        let topic = self.topic;
-        let styled = topic == Topic::Style;
-        let (styles, failed, images) = {
-            let store = self.store.read(cx);
-            (store.start.styles.clone(), store.start.styles_failed, store.images.clone())
-        };
-        let keyword = self.query.read(cx).value().trim().to_lowercase();
-        let entries: Vec<(String, Option<String>, Option<&'static [u32; 5]>)> = if styled {
-            styles
-                .iter()
-                .flatten()
-                .map(|style| (style.name.clone(), (!style.cover.is_empty()).then(|| style.cover.clone()), None))
-                .collect()
-        } else {
-            topic
-                .keys()
-                .into_iter()
-                .map(|key| {
-                    let colors = PALETTES.iter().find(|(other, _)| topic == Topic::Palette && *other == key).map(|(_, colors)| colors);
-                    (topic.name(key), Some(format!("guide/{key}.webp")), colors)
-                })
-                .collect()
-        };
-        let entries: Vec<_> = if self.tab == 1 {
-            self.recent.iter().filter_map(|name| entries.iter().find(|(other, ..)| other == name).cloned()).collect()
-        } else {
-            entries
-        };
-        let blank = entries.is_empty();
-        let shown: Vec<_> = entries.into_iter().filter(|(name, ..)| keyword.is_empty() || name.to_lowercase().contains(&keyword)).collect();
-        let width = Sheet::width(window, 960.);
-        let cell = ((width - INSET * 2. - GAP * (COLUMNS - 1.)) / COLUMNS * 50.).floor() / 50.;
-        let size = (cell, (cell * 0.5625).round());
-        let message = |text: String| div().pt(px(120.)).flex().justify_center().t_body().text_color(p.tertiary).child(text);
-        let grid = || div().h_flex().flex_wrap().gap(px(GAP));
-        let body =
-            if styled && styles.is_none() && failed {
-                div()
-                    .v_flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .child(message(t("agent.styles.loadFailed")))
-                    .child(
-                        button::outline("guide-retry", t("common.retry"))
-                            .wide()
-                            .on_click(cx.listener(|this, _, _, cx| this.store.update(cx, |store, cx| store.load_styles(true, cx)))),
-                    )
-                    .into_any_element()
-            } else if styled && styles.is_none() {
-                grid()
-                    .children((0..9usize).map(|index| {
-                        pulse(("guide-skeleton", index), div().w(px(size.0)).h(px(size.1)).rounded(px(12.)).bg(p.surface_hover))
-                    }))
-                    .into_any_element()
-            } else if shown.is_empty() {
-                message(t(if blank && self.tab == 1 { "desktop.guide.noRecent" } else { "desktop.guide.none" })).into_any_element()
-            } else {
-                let tab = self.tab;
-                let tiles = shown
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (name, image, colors))| {
-                        let selected = self.picked.as_ref() == Some(&name);
-                        let picture = match image {
-                            Some(path) if !styled => img(path).size_full().rounded(px(12.)).object_fit(ObjectFit::Cover).into_any_element(),
-                            other => cover(&images, other.as_deref()).into_any_element(),
-                        };
-                        let page = cx.weak_entity();
-                        let tile = Tile::new(format!("guide-{}-{name}", topic.id()), size, picture)
-                            .caption(name.clone())
-                            .swatches(colors.copied())
-                            .selected(selected)
-                            .show(window, cx, move |clicks, _, cx| {
-                                let _ = page.update(cx, |this, cx| {
-                                    if clicks > 1 {
-                                        this.picked = Some(name.clone());
-                                        return this.accept(cx);
-                                    }
-                                    this.picked = (this.picked.as_ref() != Some(&name)).then(|| name.clone());
-                                    cx.notify();
-                                });
-                            });
-                        enter(("guide-tile", tab * 1000 + index), index / 3, tile)
-                    })
-                    .collect::<Vec<_>>();
-                grid().children(tiles).into_any_element()
-            };
-        let (tab, close, accept) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
-        let first = t_with("desktop.guide.recommended", &[("topic", topic.label())]);
-        Sheet::new((width, 738.), self.focus.clone(), body, move |_, cx| {
-            let _ = close.update(cx, |_, cx| cx.emit(DismissEvent));
-        })
-        .tabs(vec![first, t("desktop.guide.recent")], self.tab, move |index, _, cx| {
-            let _ = tab.update(cx, |this, cx| {
-                this.tab = index;
-                cx.notify();
-            });
-        })
-        .bar(vec![sunken_search("guide-search", &self.query, None, p).into_any_element()])
-        .status(self.picked.clone().unwrap_or_default())
-        .ok(t("common.confirm"), true, move |_, cx| {
-            let _ = accept.update(cx, |this, cx| this.accept(cx));
-        })
-        .show(window, cx)
-    }
-}
-
 impl Canvas {
-    fn write_guide(&mut self, topic: Topic, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn write_guide(&mut self, topic: Topic, names: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_mut() else { return };
         edit.capture_text(cx);
         let Some(edit) =
@@ -291,39 +255,50 @@ impl Canvas {
             return;
         };
         let mut value = edit.value.clone();
-        value["draft"]["prompt"] = written(topic, &value["draft"]["prompt"], name.as_deref());
+        value["draft"]["prompt"] = written(topic, &value["draft"]["prompt"], &names);
         self.set_parameters(value, true, false, window, cx);
-        if let Some(name) = name {
-            let recent = self.tools.recent_guides.entry(topic.id().to_owned()).or_default();
-            recent.retain(|other| *other != name);
-            recent.insert(0, name);
-            recent.truncate(RECENT);
-            self.tools.save();
-        }
+        self.remember(topic, names);
         cx.notify();
     }
 
+    /// 记入最近使用，配色等按名称，运镜、特效与角色按键
+    fn remember(&mut self, topic: Topic, names: Vec<String>) {
+        if names.is_empty() {
+            return;
+        }
+        let now = chrono::Utc::now().timestamp();
+        let recent = self.tools.recent_guides.entry(topic.id().to_owned()).or_default();
+        for name in names.into_iter().rev() {
+            let id = topic.keys().into_iter().find(|key| topic.name(key) == name).map_or(name, str::to_owned);
+            recent.retain(|(other, _)| *other != id);
+            recent.insert(0, (id, now));
+        }
+        recent.truncate(RECENT);
+        self.tools.save();
+    }
+
     pub(super) fn clear_guide(&mut self, topic: Topic, window: &mut Window, cx: &mut Context<Self>) {
-        self.write_guide(topic, None, window, cx);
+        self.write_guide(topic, vec![], window, cx);
     }
 
     pub(super) fn open_guide(&mut self, topic: Topic, at: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.inspector.active.as_ref() else { return };
         let editor = edit.editor.entity_id();
         let chosen = topic.chosen(&edit.value["draft"]["prompt"]);
-        if matches!(topic, Topic::Pace | Topic::Camera) {
+        if topic == Topic::Pace {
             let entries = topic
                 .keys()
                 .into_iter()
                 .map(|key| {
                     let name = topic.name(key);
-                    let selected = chosen.as_ref() == Some(&name);
+                    let selected = chosen.contains(&name);
                     let target = cx.weak_entity();
                     menu::Entry::Item(
                         menu::Item::new(name.clone(), move |window, cx| {
                             let _ = target.update(cx, |this, cx| {
                                 if this.inspector.active.as_ref().is_some_and(|edit| edit.editor.entity_id() == editor) {
-                                    this.write_guide(topic, (!selected).then(|| name.clone()), window, cx);
+                                    let names = if selected { vec![] } else { vec![name.clone()] };
+                                    this.write_guide(topic, names, window, cx);
                                 }
                             });
                         })
@@ -336,26 +311,14 @@ impl Canvas {
         }
         let store = self.store.clone();
         let recent = self.tools.recent_guides.get(topic.id()).cloned().unwrap_or_default();
-        let library = cx.new(|cx| {
-            let hint = t_with("desktop.guide.search", &[("topic", topic.label())]);
-            let query = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
-            cx.observe(&store, |_, _, cx| cx.notify()).detach();
-            cx.subscribe(&query, |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            })
-            .detach();
-            if topic == Topic::Style {
-                store.update(cx, |store, cx| store.load_styles(false, cx));
-            }
-            let focus = cx.focus_handle();
-            focus.focus(window, cx);
-            Library { store, topic, picked: chosen, recent, tab: 0, query, focus }
-        });
+        let library = cx.new(|cx| Library::new(store, topic, chosen, recent, window, cx));
         let picked = cx.subscribe_in(&library, window, move |this, _, event: &Picked, window, cx| {
             if this.inspector.active.as_ref().is_some_and(|edit| edit.editor.entity_id() == editor) {
-                this.write_guide(topic, event.0.clone(), window, cx);
+                if topic == Topic::Role {
+                    this.cast_roles(event.0.clone(), cx);
+                } else {
+                    this.write_guide(topic, event.0.clone(), window, cx);
+                }
             }
         });
         let closed = cx.subscribe_in(&library, window, |this, _, _: &DismissEvent, window, cx| {
@@ -366,6 +329,19 @@ impl Canvas {
         self.inspector.maker.library = Some((library, [picked, closed]));
         cx.notify();
     }
+
+    /// 把官方角色的图片放到画布上，并作为当前草稿的参考图
+    fn cast_roles(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
+        let files: Vec<_> = names
+            .iter()
+            .filter_map(|name| {
+                let data = cx.asset_source().load(&Topic::Role.picture(name)?).ok()??;
+                Some(UploadFile::bytes(format!("{name}.webp"), data.into_owned()))
+            })
+            .collect();
+        self.cast_files(files, cx);
+        self.remember(Topic::Role, names);
+    }
 }
 
 #[cfg(test)]
@@ -375,10 +351,10 @@ mod tests {
     #[::core::prelude::v1::test]
     fn guide_lines_are_replaced_and_removed() {
         let topic = Topic::Composition;
-        let first = written(topic, &json!(["雨夜街角"]), Some("甲"));
-        assert_eq!(topic.chosen(&first).as_deref(), Some("甲"));
-        let second = written(topic, &first, Some("乙"));
-        assert_eq!(topic.chosen(&second).as_deref(), Some("乙"));
-        assert_eq!(written(topic, &second, None), json!(["雨夜街角"]));
+        let first = written(topic, &json!(["雨夜街角"]), &["甲".into()]);
+        assert_eq!(topic.chosen(&first), ["甲"]);
+        let second = written(topic, &first, &["乙".into(), "丙".into()]);
+        assert_eq!(topic.chosen(&second), ["乙", "丙"]);
+        assert_eq!(written(topic, &second, &[]), json!(["雨夜街角"]));
     }
 }

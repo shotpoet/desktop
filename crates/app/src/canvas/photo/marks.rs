@@ -464,7 +464,7 @@ impl Canvas {
         }
     }
 
-    pub(super) fn open_marks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::canvas) fn open_marks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.owner() || self.studio.saving || self.studio.active() || self.closing || self.selected.len() != 1 {
             return;
         }

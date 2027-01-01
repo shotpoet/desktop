@@ -38,8 +38,8 @@ pub(super) struct Toolbar {
     pub(super) locate: bool,
     /// 生成器显示影视指导
     pub(super) guide: bool,
-    /// 影视指导各类最近使用的名称
-    pub(super) recent_guides: HashMap<String, Vec<String>>,
+    /// 影视指导各类最近使用的内容与时间
+    pub(super) recent_guides: HashMap<String, Vec<(String, i64)>>,
     pub(super) enter_sends: bool,
     pub(super) enter_held: bool,
     pub(super) map_drag: Option<minimap::Projection>,
