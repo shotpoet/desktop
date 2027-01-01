@@ -1088,7 +1088,7 @@ impl PreviewView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(10.))
                 .cursor_pointer()
                 .hover(|d| d.bg(p.on_image.opacity(0.14)))
                 .child(icon(glyph, 20, p.on_image))
@@ -1164,6 +1164,7 @@ impl PreviewView {
                             if playing { "pause" } else { "play" },
                             if playing { "detail.video.pause" } else { "detail.video.play" },
                         )
+                        .rounded_full()
                         .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
                     )
                     .child(seek)

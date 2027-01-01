@@ -832,7 +832,7 @@ impl Canvas {
             && alone
         {
             area = area.child(div().absolute().inset_0().bg(p.overlay_image).occlude().p(px(50.)).child(view.clone()).child(
-                div().absolute().right(px(14.)).top(px(12.)).bg(p.surface).rounded_full().child(
+                div().absolute().right(px(14.)).top(px(12.)).bg(p.surface).rounded(px(10.)).child(
                     tool("close-media", "close", "common.close", false, p).on_click(cx.listener(|this, _, _, cx| {
                         this.viewer = None;
                         cx.notify();

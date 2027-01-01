@@ -385,7 +385,7 @@ impl Render for RoughDialog {
                 .id(("rough-preset", index))
                 .px(px(10.))
                 .py(px(4.))
-                .rounded_full()
+                .rounded(px(8.))
                 .bg(p.surface_hover)
                 .hover(|d| d.bg(p.alpha2))
                 .t_caption()

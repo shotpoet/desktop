@@ -87,7 +87,7 @@ impl Canvas {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(px(10.))
                 .bg(p.surface)
                 .border_1()
                 .border_color(color)
