@@ -152,7 +152,8 @@ impl Canvas {
                 .when(!complete, |d| d.bg(p.accent.opacity(0.04)))
                 .child(div().w(px(48.)).pl(px(13.)).child(
                     tick(Some(on), complete, 4., p).id(SharedString::from(format!("story-choose-{part}"))).when(complete, |d| {
-                        d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.choose_shots(&[toggle.clone()], !on, cx)))
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.choose_shots(std::slice::from_ref(&toggle), !on, cx)))
                     }),
                 ))
                 .child(

@@ -60,6 +60,20 @@ impl Grid {
     }
 }
 
+/// 画框的分镜组设置从 `from` 换成 `to`，`None` 为普通画框
+#[derive(Clone)]
+pub(in crate::canvas) struct Switch {
+    frame: String,
+    from: Option<Grid>,
+    to: Option<Grid>,
+}
+
+impl Switch {
+    pub(in crate::canvas) fn reversed(&self) -> Self {
+        Self { frame: self.frame.clone(), from: self.to.clone(), to: self.from.clone() }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::canvas) struct Grids(OnceCell<HashMap<String, Grid>>);
 
@@ -80,6 +94,15 @@ impl Grids {
 
     pub(in crate::canvas) fn get(&self, frame: &str) -> Option<&Grid> {
         self.all().get(frame).filter(|grid| grid.columns > 0)
+    }
+
+    /// 撤销与重做时切换设置，序号与拼接尺寸保持当前的选择
+    pub(in crate::canvas) fn switch(&mut self, switch: &Switch) {
+        let mut grid = switch.to.clone();
+        if let (Some(grid), Some(now)) = (&mut grid, self.get(&switch.frame)) {
+            (grid.numbers, grid.size) = (now.numbers, now.size);
+        }
+        self.set(&switch.frame, grid);
     }
 
     fn set(&mut self, frame: &str, grid: Option<Grid>) {
@@ -174,28 +197,32 @@ impl Canvas {
 
     /// 更新分镜组的设置并重新排列成员
     pub(in crate::canvas) fn set_grid(&mut self, frame: &str, grid: Grid, cx: &mut Context<Self>) {
-        let moved = self.grid(frame).is_none_or(|old| (&old.ratio, old.columns, old.rows) != (&grid.ratio, grid.columns, grid.rows));
-        self.manage.grids.set(frame, Some(grid));
+        let from = self.grid(frame).cloned();
+        let moved = from.as_ref().is_none_or(|old| (&old.ratio, old.columns, old.rows) != (&grid.ratio, grid.columns, grid.rows));
+        self.manage.grids.set(frame, Some(grid.clone()));
         if moved {
-            self.settle_frame(edit::Arrange::Cells(frame.to_owned()), cx);
+            let switch = Switch { frame: frame.to_owned(), from, to: Some(grid) };
+            self.settle_frame(edit::Arrange::Cells(frame.to_owned()), switch, cx);
         }
         cx.notify();
     }
 
     /// 分镜组转回普通画框，保持原来的列数
     pub(in crate::canvas) fn drop_grid(&mut self, frame: &str, cx: &mut Context<Self>) {
-        let Some(columns) = self.grid(frame).map(|grid| grid.columns) else { return };
+        let Some(grid) = self.grid(frame).cloned() else { return };
+        let columns = grid.columns;
         self.manage.grids.set(frame, None);
         self.manage.slots.clear();
-        self.settle_frame(edit::Arrange::Grid(frame.to_owned(), columns), cx);
+        let switch = Switch { frame: frame.to_owned(), from: Some(grid), to: None };
+        self.settle_frame(edit::Arrange::Grid(frame.to_owned(), columns), switch, cx);
         cx.notify();
     }
 
     /// 排列后不显示保留与取消，位置没有变化时只重新排版
-    fn settle_frame(&mut self, how: edit::Arrange, cx: &mut Context<Self>) {
+    fn settle_frame(&mut self, how: edit::Arrange, switch: Switch, cx: &mut Context<Self>) {
         let before = (self.boxes.clone(), self.frame_boxes.clone());
         if !self.read_only {
-            self.arrange(how, cx);
+            self.arrange_with(how, Some(switch), cx);
         }
         self.relayout();
         self.note_tidied(before);

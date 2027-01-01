@@ -63,7 +63,7 @@ struct Layer {
     id: &'static str,
     shade: Rgba,
     panel: AnyElement,
-    on_dismiss: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_dismiss: crate::ui::WindowCallback,
 }
 
 impl RenderOnce for Layer {
@@ -114,6 +114,9 @@ pub struct Confirm {
 
 pub struct Confirms {
     current: Option<Confirm>,
+    /// 显示确认框的窗口，只响应这个窗口的按键
+    window: Option<AnyWindowHandle>,
+    _keys: Subscription,
 }
 
 struct Host(Entity<Confirms>);
@@ -125,7 +128,23 @@ pub fn host(cx: &mut App) -> Entity<Confirms> {
         return host.0.clone();
     }
 
-    let entity = cx.new(|_| Confirms { current: None });
+    let keys = cx.intercept_keystrokes(|event, window, cx| {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        let Some(active) = current(cx) else { return };
+        let host = host(cx);
+        if host.read(cx).window != Some(window.window_handle()) {
+            return;
+        }
+        cx.stop_propagation();
+        leave(window, cx, move |_, cx| {
+            if current(cx).is_some_and(|now| Rc::ptr_eq(&now, &active)) {
+                cancel(cx);
+            }
+        });
+    });
+    let entity = cx.new(|_| Confirms { current: None, window: None, _keys: keys });
     cx.set_global(Host(entity.clone()));
 
     entity
@@ -155,6 +174,7 @@ pub fn confirm(cx: &mut App, request: Confirm) {
 
 impl Render for Confirms {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let Some(request) = &self.current else { return div().into_any_element() };
         let p = cx.theme();
         let width = f32::from(window.viewport_size().width);

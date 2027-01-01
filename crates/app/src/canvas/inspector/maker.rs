@@ -13,6 +13,7 @@ use crate::canvas::surface::Glide;
 use crate::ui::motion::{cubic_out, element_tween};
 use crate::ui::wash::Wash as _;
 use crate::ui::{segmented::segmented, tooltip};
+use gpui_kit::component::input::RopeExt as _;
 use guide::Topic;
 
 const WIDTH: f32 = 660.;
@@ -44,7 +45,8 @@ pub(in crate::canvas) struct Maker {
     more: BoundsCell,
     duration: BoundsCell,
     /// 已经为生成器让出位置的节点
-    revealed: Option<String>,
+    /// 已为其让位的节点，以及当时生成器的高度
+    revealed: Option<(String, f32)>,
     /// 已发起生成的节点与当时的版本，完成后定位到结果
     launched: HashMap<String, String>,
 }
@@ -87,7 +89,7 @@ fn square(id: &'static str, glyph: &'static str, side: f32, size: u32, tip: Stri
 }
 
 impl Canvas {
-    fn makes(&self, node: &Value) -> bool {
+    pub(super) fn makes(&self, node: &Value) -> bool {
         match string(&node["kind"]) {
             "draft" => true,
             "script" => {
@@ -383,6 +385,12 @@ impl Canvas {
                         .on_click(cx.listener(|this, _, window, cx| this.open_inputs(false, window, cx))),
                 )
             })
+            .when(edit.kind == "script" && edit.save_error.is_none(), |d| {
+                d.child(
+                    chip("maker-upload", "upload-line", t("common.upload"), p)
+                        .on_click(cx.listener(|this, _, window, cx| this.import_story(window, cx))),
+                )
+            })
             .when(presets, |d| {
                 d.child(
                     chip("maker-presets", "prompt", t("desktop.canvas.maker.presets"), p)
@@ -595,8 +603,15 @@ impl Canvas {
         }
         let room = (area.h - 16.).max(200.);
         let notice = if conflict || bypass { 112. } else { 0. };
-        let fixed = top + CARD + REFS * shelf + notice + if extra { EXTRA } else { 0. } + if sounds { 36. } else { 0. };
-        let height = (fixed + TALLER * grow).min(room);
+        let rest = CARD + notice + if extra { EXTRA } else { 0. } + if sounds { 36. } else { 0. };
+        let height = (top + rest + REFS * shelf + TALLER * grow).min(room);
+        // 过渡结束后的高度，画布按它让位
+        let settled = (top
+            + PILLS * (if guide { 1. } else { 0. } - raised)
+            + rest
+            + if refs.is_some() { REFS } else { 0. }
+            + if tall { TALLER } else { 0. })
+        .min(room);
         let prompt_height = (height
             - top
             - 32.
@@ -611,7 +626,7 @@ impl Canvas {
         let edit = self.inspector.active.as_ref()?;
         let draft = &edit.value["draft"];
         let hint = if script {
-            t("desktop.canvas.maker.scriptHint")
+            t(if edit.video_notes { "canvas.script.notesPlaceholder" } else { "desktop.canvas.maker.scriptHint" })
         } else if sounds {
             t("desktop.canvas.maker.soundHint")
         } else if audio {
@@ -621,6 +636,7 @@ impl Canvas {
         } else {
             t("desktop.canvas.maker.imageHint")
         };
+        let aside = t(if audio_key(&edit.value) == "lyrics" { "canvas.audio.lyricsPlaceholder" } else { "canvas.audio.stylePlaceholder" });
         let blank = edit.editor.read(cx).value().is_empty();
         let mut input =
             Textarea::new(&edit.editor).appearance(false).bordered(false).p(px(0.)).h(px(prompt_height + 16.)).token(token_chip);
@@ -686,7 +702,21 @@ impl Canvas {
                         .pt(px(7.))
                         .border_t_1()
                         .border_color(p.border)
-                        .child(Textarea::new(&edit.audio_input).appearance(false).bordered(false).p(px(0.)).h(px(EXTRA - 8.))),
+                        .relative()
+                        .when(edit.audio_input.read(cx).value().is_empty(), |d| {
+                            d.child(div().absolute().top(px(7.)).left_0().right_0().t_body().text_color(p.disabled).truncate().child(aside))
+                        })
+                        // 与提示词相同，抵消输入框自带的内边距
+                        .child(
+                            div().relative().h(px(EXTRA - 8.)).child(
+                                div()
+                                    .absolute()
+                                    .top(px(-8.))
+                                    .left(px(-10.))
+                                    .right(px(-10.))
+                                    .child(Textarea::new(&edit.audio_input).appearance(false).bordered(false).p(px(0.)).h(px(EXTRA))),
+                            ),
+                        ),
                 )
             })
             .when(sounds, |d| {
@@ -739,7 +769,7 @@ impl Canvas {
         let bottom = area.y + area.h;
         let wanted = card.y + card.h + SPACE;
         let y = wanted.min(bottom - height).max(area.y).round();
-        self.make_room(&id, wanted + height - bottom, card.y - area.y, cx);
+        self.make_room(&id, settled, wanted + settled - bottom, card.y - area.y, cx);
 
         let still = cx.reduce_motion();
         let node_key = id.clone();
@@ -775,12 +805,13 @@ impl Canvas {
         })
     }
 
-    /// 生成器放不下时画布上移一次，最多移到节点标题贴近上边缘
-    fn make_room(&mut self, id: &str, over: f32, above: f32, cx: &mut Context<Self>) {
-        if self.inspector.maker.revealed.as_deref() == Some(id) || self.focus_glide.is_some() || self.drag.is_some() {
+    /// 生成器放不下时画布上移，最多移到节点标题贴近上边缘。打开时与内容增高时各移一次
+    fn make_room(&mut self, id: &str, height: f32, over: f32, above: f32, cx: &mut Context<Self>) {
+        let known = self.inspector.maker.revealed.as_ref().is_some_and(|(seen, past)| seen == id && *past >= height);
+        if known || self.focus_glide.is_some() || self.drag.is_some() {
             return;
         }
-        self.inspector.maker.revealed = Some(id.to_owned());
+        self.inspector.maker.revealed = Some((id.to_owned(), height));
         let shift = over.min(above - 88.);
         if shift <= 0. {
             return;
@@ -794,6 +825,32 @@ impl Canvas {
             self.focus_glide = Some(Glide::new(from, to));
         }
         cx.notify();
+    }
+
+    /// 读取文本文件，接在已有正文之后
+    fn import_story(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.inspector.active.as_ref().map(|edit| edit.key.clone()) else { return };
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let read = cx.background_executor().spawn(async move { read_story(&path) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(edit) = this.inspector.active.as_ref().filter(|edit| edit.key == id && edit.kind == "script") else { return };
+                let text = match read {
+                    Ok(text) => text,
+                    Err(reason) => return toast::error(cx, reason),
+                };
+                edit.editor.update(cx, |state, cx| {
+                    let end = state.text().offset_to_position(state.text().len());
+                    state.focus(window, cx);
+                    state.set_cursor_position(end, window, cx);
+                    let gap = if state.value().trim().is_empty() { "" } else { "\n\n" };
+                    state.insert(format!("{gap}{text}"), window, cx);
+                });
+            });
+        })
+        .detach();
     }
 
     fn add_words(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -815,6 +872,21 @@ impl Canvas {
     pub(in crate::canvas) fn maker_dialog(&self) -> Option<AnyElement> {
         self.inspector.maker.library.as_ref().map(|(library, _)| library.clone().into_any_element())
     }
+}
+
+/// 剧本文件为 1 MB 以内的 UTF-8 文本
+fn read_story(path: &std::path::Path) -> Result<String, String> {
+    let named = path.extension().and_then(|kind| kind.to_str()).is_some_and(|kind| matches!(kind.to_lowercase().as_str(), "txt" | "md"));
+    let size = path.metadata().map_err(|_| t("errors.library.uploadUnreadable"))?.len();
+    if !named {
+        return Err(t("errors.agent.unsupportedFile"));
+    }
+    if size > 1 << 20 {
+        return Err(t("canvasAgent.composer.textTotal"));
+    }
+    let text = std::fs::read_to_string(path).map_err(|_| t("errors.agent.textEncoding"))?;
+    let text = text.trim_start_matches('\u{feff}').trim();
+    if text.is_empty() { Err(t("errors.agent.fileEmpty")) } else { Ok(text.to_owned()) }
 }
 
 fn pill(id: SharedString, art: AnyElement, text: String, p: Palette) -> Stateful<Div> {

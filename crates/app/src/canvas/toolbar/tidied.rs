@@ -89,10 +89,8 @@ impl Canvas {
         if landed {
             self.relayout();
         }
-        if expired {
-            if self.tidied.take().is_some_and(|tidied| tidied.moving) {
-                self.relayout();
-            }
+        if expired && self.tidied.take().is_some_and(|tidied| tidied.moving) {
+            self.relayout();
         }
     }
 

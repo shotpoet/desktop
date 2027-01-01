@@ -300,6 +300,7 @@ impl Canvas {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn option_grid(
         &self,
         field: &'static str,

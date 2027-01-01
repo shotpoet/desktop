@@ -1,8 +1,33 @@
 //! 提示：悬停后在触发元素旁显示；简单提示一行名称，带说明的提示为标题与说明两行、宽 220；用法：`element.tooltip(tooltip::text(label))`
 
 use gpui_kit::*;
+use std::cell::Cell;
 
 use crate::theme::{ThemeExt, Typography};
+
+thread_local! {
+    /// 最近一次按下时指针的位置
+    static PRESSED: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+}
+
+/// 按下后指针移开多远才重新显示提示
+const AWAY: f32 = 4.;
+
+/// 放在窗口根部，记录按下的位置；按下后打开的菜单与弹窗不会被触发元素的提示盖住
+pub fn watch_presses() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|event: &MouseDownEvent, phase, _, _| {
+                if phase.capture() {
+                    PRESSED.set(Some(event.position));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
 
 struct Tip {
     label: SharedString,
@@ -12,7 +37,11 @@ struct Tip {
 }
 
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let at = window.mouse_position();
+        if PRESSED.get().is_some_and(|pressed| (at - pressed).magnitude() < f64::from(AWAY)) {
+            return div();
+        }
         let p = cx.theme();
         let base = div().rounded(px(8.)).bg(p.panel()).text_color(p.primary).shadow(p.popover());
 

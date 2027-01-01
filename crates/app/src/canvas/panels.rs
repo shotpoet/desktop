@@ -626,9 +626,7 @@ impl Canvas {
         }
         let body = if panel == Panel::Add {
             self.additions_view(cx)
-        } else if panel == Panel::Tools {
-            body.children(self.menu_lines(self.all_tools(), false, None, cx)).into_any_element()
-        } else if panel == Panel::Selection && self.read_only {
+        } else if panel == Panel::Tools || (panel == Panel::Selection && self.read_only) {
             body.children(self.menu_lines(self.all_tools(), false, None, cx)).into_any_element()
         } else {
             body.into_any_element()

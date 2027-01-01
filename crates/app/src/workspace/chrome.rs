@@ -1,7 +1,6 @@
 //! 窗口标题栏的部件：红绿灯占位、Windows 与 Linux 窗口按钮的占位、阶段页签；标题栏高 56，整行可拖动窗口
 
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
@@ -56,7 +55,7 @@ pub fn stage_tabs<V: 'static>(
 ) -> impl IntoElement {
     let cells = window.use_keyed_state("stage-tab-cells", cx, |_, _| Stage::ALL.map(|_| BoundsCell::default())).read(cx).clone();
     let index = Stage::ALL.iter().position(|stage| *stage == current).unwrap_or_default();
-    let slot = tween(window, "stage-tab", index as f32, 280, cubic_out);
+    let slot = tween(window, "stage-tab", index as f32, 320, cubic_out);
     let (fill, shadow) = (p.slider(), p.thumb());
     let thumb = {
         let cells = cells.clone();
@@ -107,7 +106,7 @@ pub fn stage_tabs<V: 'static>(
                 .t_body()
                 .cursor_pointer()
                 .text_color(if active { p.primary } else { p.secondary })
-                .when(!active, |tab| tab.hover(|tab| tab.text_color(p.primary)))
+                .hover(|tab| tab.text_color(p.primary))
                 .child(cell.track())
                 .child(icon(stage.icon(), 20, if active { p.primary } else { p.secondary }))
                 .child(t(stage.label_key()))

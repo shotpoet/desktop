@@ -313,6 +313,7 @@ impl Canvas {
     }
 
     /// 正在编辑的单元格：在原位浮出的输入框
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn cell_editor(
         &self,
         sheet: &Sheet,

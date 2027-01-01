@@ -43,6 +43,8 @@ pub(super) struct Command {
     on_success: Option<Box<Completion>>,
     move_attempt: Option<u8>,
     arrangement: Option<Box<arrange::Arrangement>>,
+    /// 同一步里切换的分镜组设置
+    regrid: Option<Box<manage::grids::Switch>>,
 }
 
 pub(super) enum Queued {
@@ -230,7 +232,7 @@ impl Command {
     }
 
     fn new(method: Method, path: String, body: Value) -> Self {
-        Self { method, path, body, stills: vec![], guard: None, on_success: None, move_attempt: None, arrangement: None }
+        Self { method, path, body, stills: vec![], guard: None, on_success: None, move_attempt: None, arrangement: None, regrid: None }
     }
 
     fn guarded(mut self, guard: Guard) -> Self {
@@ -1921,8 +1923,17 @@ impl Canvas {
             for patch in array(&command.body["nodes"]) {
                 self.director_saved(patch, cx);
             }
+            let switch = command.regrid.as_deref().filter(|_| matches!(direction, Direction::Undo | Direction::Redo));
+            let before = switch.map(|switch| {
+                self.manage.grids.switch(switch);
+                (self.boxes.clone(), self.frame_boxes.clone())
+            });
             if self.drag.is_none() {
                 self.relayout();
+                if let Some(before) = before {
+                    self.note_tidied(before);
+                    self.tidied_quietly();
+                }
             }
         }
         let added = if (command.method == Method::POST && path.ends_with("/nodes")) || command.placing_cut() {
@@ -2239,6 +2250,7 @@ impl Canvas {
         } else if let Some(Guard::Bypass(guard)) = cmd.guard.as_deref() {
             inverse = inverse.guarded(Guard::Bypass(guard.reversed()));
         }
+        inverse.regrid = cmd.regrid.as_ref().map(|switch| Box::new(switch.reversed()));
         Some(inverse)
     }
 }

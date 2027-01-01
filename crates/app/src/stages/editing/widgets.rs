@@ -299,13 +299,15 @@ pub fn segmented(
     )
 }
 
+type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// 文字页签：14，选中 Medium，下方 2 高的 `accent` 下划线随选中项滑动；行高 48
 #[derive(IntoElement)]
 pub struct Tabs {
     id: &'static str,
     labels: Vec<String>,
     selected: usize,
-    on_pick: Rc<dyn Fn(usize, &mut Window, &mut App)>,
+    on_pick: Pick,
 }
 
 pub fn tabs(

@@ -111,7 +111,7 @@ impl RenderOnce for Segmented {
                         .whitespace_nowrap()
                         .cursor_pointer()
                         .text_color(if selected { p.primary } else { p.secondary })
-                        .when(!selected, |item| item.hover(|item| item.text_color(p.primary)))
+                        .hover(|item| item.text_color(p.primary))
                         .children(
                             self.icons.get(index).map(|name| crate::ui::icon(name, 20, if selected { p.primary } else { p.secondary })),
                         )

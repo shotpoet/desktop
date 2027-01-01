@@ -332,6 +332,17 @@ impl Canvas {
         params::defaults(kind, &store.last_choice(kind), &store.acct.models)
     }
 
+    /// 在节点内书写时输入框的占位文字，生成器自行绘制占位
+    fn editor_hint(&self, kind: &str, notes: bool) -> String {
+        match kind {
+            "text" => t("canvas.text.placeholder"),
+            "script" if self.owner() => String::new(),
+            "script" if notes => t("canvas.script.notesPlaceholder"),
+            "script" => t("canvas.script.placeholder"),
+            _ => String::new(),
+        }
+    }
+
     pub(super) fn inspector_focused(&self, window: &Window, cx: &App) -> bool {
         self.inspector.menu.is_some()
             || self.inspector.voices.is_some()
@@ -353,7 +364,8 @@ impl Canvas {
         if edit.value["script"].is_object() {
             return self.open_script(window, cx);
         }
-        if matches!(edit.kind.as_str(), "text" | "script") {
+        let drafting = edit.kind == "script" && self.owner() && self.makes(&node);
+        if !drafting && matches!(edit.kind.as_str(), "text" | "script") {
             return self.begin_inline(&node, window, cx);
         }
         if edit.kind == "asset" || tool(&node) || (edit.kind == "generation" && !self.owner()) {
@@ -439,11 +451,11 @@ impl Canvas {
                 (!string(&value["draft"]["model"]).is_empty()).then_some(value)
             });
         let video_notes = self.script_video(node);
+        let hint = self.editor_hint("script", video_notes);
         if let Some(edit) = self.inspector.active.as_mut() {
             if video_notes != edit.video_notes {
                 edit.video_notes = video_notes;
-                let placeholder = if video_notes { "canvas.script.notesPlaceholder" } else { "canvas.script.placeholder" };
-                edit.editor.update(cx, |s, cx| s.set_placeholder(t(placeholder), window, cx));
+                edit.editor.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
             }
             if edit.version.is_empty() && !version.is_empty() {
                 edit.version = version.to_owned();
@@ -489,13 +501,7 @@ impl Canvas {
             InputState::new(window, cx).placeholder(t("canvas.node.name")).validate(move |text, _| text.chars().count() <= limit)
         });
         name.update(cx, |input, cx| input.set_value(string(&value["name"]).to_owned(), window, cx));
-        let placeholder = match kind {
-            "text" => "canvas.text.placeholder",
-            "script" if video_notes => "canvas.script.notesPlaceholder",
-            "script" => "canvas.script.placeholder",
-            _ => "",
-        };
-        let hint = if placeholder.is_empty() { String::new() } else { t(placeholder) };
+        let hint = self.editor_hint(kind, video_notes);
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder(hint));
         editor.update(cx, |state, cx| state.set_value(display_prompt(&value), window, cx));
         if matches!(kind, "draft" | "generation") {

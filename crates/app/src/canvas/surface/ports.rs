@@ -116,6 +116,7 @@ impl Canvas {
             .find(|&port| self.port_offset(node, port, count).is_some_and(|offset| port.bounds(w, h, offset, factor).contains((x, y))))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_ports(
         &self,
         node: &Value,
@@ -130,7 +131,7 @@ impl Canvas {
         let factor = self.node_ui_scale();
         let framed = self.framed_radius(node).is_some();
         // 连线接入的一侧
-        let entry = target.and_then(|_| match &self.drag {
+        let entry = target.and(match &self.drag {
             Some(Drag::Wire { port: Port::Input, .. }) => Some(Port::Output),
             Some(Drag::Wire { .. }) => Some(Port::Input),
             _ => None,

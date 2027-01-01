@@ -477,7 +477,7 @@ fn lattice(target: WeakEntity<Repaint>, close: menu::Action, cx: &mut App) -> An
                     .rounded(px(6.))
                     .border_1()
                     .border_color(if on { p.accent } else { p.border })
-                    .bg(if on { p.accent.opacity(0.12) } else { p.background.into() })
+                    .bg(if on { p.accent.opacity(0.12) } else { p.background })
                     .cursor_pointer()
                     .hover(|d| d.border_color(p.accent))
                     .tooltip(tooltip::text(format!("{column} × {row}")))

@@ -74,6 +74,7 @@ fn head(label: String, color: Rgba) -> AnyElement {
 
 impl Canvas {
     /// 菜单卡片：在 `at` 处展开，放不下时移入画布
+    #[allow(clippy::too_many_arguments)]
     fn menu_card(
         &self,
         id: &'static str,
@@ -123,7 +124,7 @@ impl Canvas {
 
     fn feeds(&self, cx: &Context<Self>) -> Vec<Entry> {
         let target = self.selected.first().and_then(|id| self.node(id));
-        let kind = target.map(|node| media(node)).unwrap_or_default();
+        let kind = target.map(media).unwrap_or_default();
         let operation = target.and_then(|node| self.card_draft(node)["audio"]["operation"].as_str()).unwrap_or_default();
         let models = &self.store.read(cx).acct.models;
         let has = |kind: Kind| models.iter().any(|model| model.kind == kind);

@@ -10,7 +10,7 @@ use super::diff::Changes;
 use crate::i18n::{t, t_with};
 
 #[derive(Clone)]
-pub(in crate::stages::script) struct Issue {
+pub(crate) struct Issue {
     pub at: Pos,
     pub message: String,
     pub quote: String,

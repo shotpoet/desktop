@@ -443,7 +443,7 @@ impl Canvas {
         let save = t("desktop.canvas.writing.savePreset");
         let measure = |text: &str| {
             let run = window.text_style().to_run(text.len());
-            f32::from(window.text_system().layout_line(text.to_owned(), px(14.), &[run], None).width).ceil()
+            f32::from(window.text_system().layout_line(text, px(14.), &[run], None).width).ceil()
         };
         let w = measure(&label) + 64. + measure(&save) + 46. + 32. + 29.;
         let open = self.inspector.menu.as_ref().is_some_and(|(at, _, _)| *at == make.anchor.get());

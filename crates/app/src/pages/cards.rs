@@ -59,7 +59,7 @@ pub fn folder_entry(store: &Entity<AppStore>, space: Space, item: &str, cx: &App
 
             Entry::Item(
                 Item::new(folder.name, move |_, cx| {
-                    store.update(cx, |store, cx| store.file_items(space, &[item.clone()], Some(&id), cx));
+                    store.update(cx, |store, cx| store.file_items(space, std::slice::from_ref(&item), Some(&id), cx));
                 })
                 .icon("nav-projects")
                 .checked(checked),
@@ -73,7 +73,7 @@ pub fn folder_entry(store: &Entity<AppStore>, space: Space, item: &str, cx: &App
         let (store, item) = (store.clone(), item.to_owned());
         entries.push(Entry::Item(
             Item::new(t("desktop.folder.takeOut"), move |_, cx| {
-                store.update(cx, |store, cx| store.file_items(space, &[item.clone()], None, cx));
+                store.update(cx, |store, cx| store.file_items(space, std::slice::from_ref(&item), None, cx));
             })
             .icon("undo"),
         ));
@@ -83,7 +83,7 @@ pub fn folder_entry(store: &Entity<AppStore>, space: Space, item: &str, cx: &App
         Item::new(t("desktop.folder.new"), move |_, cx| {
             store.update(cx, |store, cx| {
                 let id = store.create_folder(space, t("desktop.folder.untitled"), cx);
-                store.file_items(space, &[item.clone()], Some(&id), cx);
+                store.file_items(space, std::slice::from_ref(&item), Some(&id), cx);
             });
         })
         .icon("plus"),
@@ -98,7 +98,7 @@ pub fn recycle_entry(store: &Entity<AppStore>, item: String) -> Entry {
 
     Entry::Item(
         Item::new(t("desktop.recycle.move"), move |_, cx| {
-            store.update(cx, |store, cx| store.recycle(&[item.clone()], cx));
+            store.update(cx, |store, cx| store.recycle(std::slice::from_ref(&item), cx));
             toast::show(cx, t("desktop.recycle.moved"), true);
         })
         .icon("nav-recycle"),
@@ -109,8 +109,10 @@ pub fn restore_entry(store: &Entity<AppStore>, item: String) -> Entry {
     let store = store.clone();
 
     Entry::Item(
-        Item::new(t("desktop.recycle.restore"), move |_, cx| store.update(cx, |store, cx| store.restore_items(&[item.clone()], cx)))
-            .icon("undo"),
+        Item::new(t("desktop.recycle.restore"), move |_, cx| {
+            store.update(cx, |store, cx| store.restore_items(std::slice::from_ref(&item), cx))
+        })
+        .icon("undo"),
     )
 }
 

@@ -27,6 +27,8 @@ fn cut_time(timestamp: i64) -> Option<String> {
     Some(time.format(format).to_string())
 }
 
+type Run = Rc<dyn Fn(&mut EditingStage, &mut Window, &mut Context<EditingStage>)>;
+
 /// 操作菜单里的一行
 #[derive(Clone)]
 pub struct Action {
@@ -37,7 +39,7 @@ pub struct Action {
     pub checked: Option<bool>,
     /// 与上一行之间画分隔线
     pub apart: bool,
-    pub on_pick: Rc<dyn Fn(&mut EditingStage, &mut Window, &mut Context<EditingStage>)>,
+    pub on_pick: Run,
 }
 
 impl Action {

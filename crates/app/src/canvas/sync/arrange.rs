@@ -12,6 +12,11 @@ pub(super) struct Arrangement {
 
 impl Canvas {
     pub(in crate::canvas) fn arrange(&mut self, layout: edit::Arrange, cx: &mut Context<Self>) {
+        self.arrange_with(layout, None, cx);
+    }
+
+    /// `regrid` 为同一步里切换的分镜组设置，随位置一起撤销与重做
+    pub(in crate::canvas) fn arrange_with(&mut self, layout: edit::Arrange, regrid: Option<manage::grids::Switch>, cx: &mut Context<Self>) {
         if self.read_only || self.closing || self.auto || self.drag.is_some() || self.board.is_empty() {
             return;
         }
@@ -25,6 +30,7 @@ impl Canvas {
         let body = plan.map_or_else(|| json!({"nodes":[],"frames":[]}), |(body, _)| body);
         let mut command = Command::new(Method::PATCH, self.endpoint("nodes"), body);
         command.arrangement = Some(Box::new(Arrangement { layout, moved: HashSet::new(), synced: false }));
+        command.regrid = regrid.map(Box::new);
         self.enqueue(command, Direction::Normal, cx);
         self.relayout();
         if let Some(before) = before {

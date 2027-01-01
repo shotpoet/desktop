@@ -30,7 +30,7 @@ pub(in crate::canvas) fn geometry(frame: &Value, next: Option<Rect>) -> Value {
 
 /// 宫格排列时成员的水平间距、行间距，以及画框四周与顶部的留白。行间距与顶部包含节点的标题
 const COLUMN: f32 = 32.;
-const ROW: f32 = 96.;
+pub(in crate::canvas) const ROW: f32 = 96.;
 const SIDE: f32 = 32.;
 
 /// 缩放时拖动的角

@@ -323,7 +323,7 @@ impl AssetsStage {
             .bg(p.surface)
             .shadow(if selected { crate::stages::selection_ring(p) } else { ring(p) })
             .cursor_pointer()
-            .when(!selected, |card| card.hover(|card| card.shadow(p.tile())))
+            .hover(|card| if selected { card } else { card.shadow(p.tile()) })
             .on_click({
                 let this = this.clone();
                 let key = key.clone();

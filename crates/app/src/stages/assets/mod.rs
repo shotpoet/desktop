@@ -1,6 +1,6 @@
 //! 资产阶段：按类别分组的资产卡网格、版本历史、详情窗与大图
 
-use crate::ui::wash::Wash as _;
+use crate::ui::tabs::{Chip, chips};
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::StyledExt as _;
@@ -12,7 +12,7 @@ use crate::store::{
     AppStore,
     assets::{OpenRequest, asset_episodes},
 };
-use crate::theme::{Palette, ThemeExt, Typography};
+use crate::theme::{Palette, ThemeExt};
 
 mod card;
 mod cover;
@@ -195,36 +195,21 @@ impl AssetsStage {
         });
     }
 
-    fn segmented(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let counts: Vec<(Kind, usize)> = self
-            .store
-            .read(cx)
-            .board
-            .as_ref()
-            .map(|board| Kind::ALL.map(|kind| (kind, board.assets.iter().filter(|asset| Kind::of(&asset.kind) == kind).count())))
-            .map(|list| list.to_vec())
-            .unwrap_or_else(|| Kind::ALL.map(|kind| (kind, 0)).to_vec());
+    fn kinds(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let board = self.store.read(cx).board.as_ref();
+        let items = Kind::ALL
+            .map(|kind| {
+                let count = board.map_or(0, |board| board.assets.iter().filter(|asset| Kind::of(&asset.kind) == kind).count());
+                Chip { label: t(kind.label_key()).into(), count: Some(count) }
+            })
+            .into();
+        let selected = Kind::ALL.iter().position(|kind| *kind == self.kind).unwrap_or_default();
+        let view = cx.weak_entity();
+        let row = chips("asset-kinds", items, selected, window, cx, move |index, _, cx| {
+            let _ = view.update(cx, |this, cx| this.set_kind(Kind::ALL[index], cx));
+        });
 
-        div().h_flex().gap(px(8.)).px_4().pt_4().children(counts.into_iter().map(|(kind, count)| {
-            let active = self.kind == kind;
-
-            div()
-                .id(SharedString::from(format!("kind-{}", kind.id())))
-                .h(px(36.))
-                .px(px(12.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .rounded(px(12.))
-                .t_body()
-                .cursor_pointer()
-                .text_color(if active { p.inverse } else { p.primary })
-                .when(active, |pill| pill.bg(p.secondary))
-                .when(!active, |pill| pill.wash(p.alpha1))
-                .child(t(kind.label_key()))
-                .child(div().ml(px(4.)).child(count.to_string()))
-                .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
-        }))
+        div().px_4().pt_4().child(row)
     }
 
     /// 卡头右侧的操作：历史版本与导出
@@ -361,7 +346,7 @@ impl Render for AssetsStage {
                                 .left_0()
                                 .size_full(),
                             )
-                            .child(self.segmented(p, cx))
+                            .child(self.kinds(window, cx))
                             .child(div().id("assets-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).child(body)),
                     ),
             )

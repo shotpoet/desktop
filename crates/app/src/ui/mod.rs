@@ -48,5 +48,5 @@ pub const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") { 68.0 } else { 0.0
 
 /// 提示条与确认框的宿主：放在框架根部的最后，让它们显示在其他内容之上
 pub fn overlays(cx: &mut App) -> impl IntoElement {
-    div().absolute().inset_0().child(toast::host(cx)).child(dialog::host(cx))
+    div().absolute().inset_0().child(tooltip::watch_presses()).child(toast::host(cx)).child(dialog::host(cx))
 }

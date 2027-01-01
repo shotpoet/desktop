@@ -84,6 +84,7 @@ impl Canvas {
         div().id("story-shots-pan").size_full().px(px(16.)).overflow_x_scroll().child(table).into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn shot_row(&self, sheet: &Sheet, doc: &Value, shot: &Value, index: usize, last: bool, p: Palette, cx: &Context<Self>) -> AnyElement {
         let part = id(shot).to_owned();
         let target = Row { group: SHOTS, key: part.clone().into(), revision: sheet.revision };

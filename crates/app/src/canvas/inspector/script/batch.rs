@@ -296,7 +296,7 @@ impl Canvas {
             nodes.push(json!({"key":node,"kind":"draft","draft":piece.draft,"inputs":piece.inputs,"order":order,
                 "category":piece.category,"frame":frame}));
         }
-        let sizes: Vec<_> = nodes.iter().map(|node| Rect::from_node(node)).collect();
+        let sizes: Vec<_> = nodes.iter().map(Rect::from_node).collect();
         let columns = nodes.len().min(if kind == Kind::Assets { 4 } else { 3 });
         // 分镜放进分镜组，其余为普通画框
         let stills = kind == Kind::Stills && !self.auto;

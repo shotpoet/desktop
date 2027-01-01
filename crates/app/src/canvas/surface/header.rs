@@ -39,8 +39,11 @@ impl Canvas {
         if self.scale <= 0.14 || r.w * self.scale <= min_width {
             return 0.;
         }
-        // 画框内首行的标题不超出画框，空间略小时按比例缩小
-        let room = node["frame"].as_str().and_then(|id| self.frame_boxes.get(id)).map_or(height, |frame| (r.y - frame.y) * self.scale);
+        // 画框内的标题不超出画框与行距，空间略小时按比例缩小，各行大小一致
+        let room = node["frame"]
+            .as_str()
+            .and_then(|id| self.frame_boxes.get(id))
+            .map_or(height, |frame| (r.y - frame.y).min(super::manage::frames::ROW) * self.scale);
         if room >= height {
             height
         } else if room >= height * 0.6 {
