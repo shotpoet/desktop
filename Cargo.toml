@@ -54,6 +54,94 @@ opt-level = 2
 [profile.dev.package.rayon]
 opt-level = 2
 
+# 界面框架每帧要遍历整个窗口，图片与图标在后台解码，开发与测试构建同样开启优化
+[profile.dev.package.gpui]
+opt-level = 3
+
+[profile.dev.package.gpui-base]
+opt-level = 3
+
+[profile.dev.package.gpui-component]
+opt-level = 3
+
+[profile.dev.package.gpui_platform_apple]
+opt-level = 3
+
+[profile.dev.package.gpui_platform_macos]
+opt-level = 3
+
+[profile.dev.package.gpui_scheduler]
+opt-level = 3
+
+[profile.dev.package.gpui_sum_tree]
+opt-level = 3
+
+[profile.dev.package.gpui_util]
+opt-level = 3
+
+[profile.dev.package.taffy]
+opt-level = 3
+
+[profile.dev.package.hashbrown]
+opt-level = 3
+
+[profile.dev.package.smallvec]
+opt-level = 3
+
+[profile.dev.package.slotmap]
+opt-level = 3
+
+[profile.dev.package.etagere]
+opt-level = 3
+
+[profile.dev.package.lyon_path]
+opt-level = 3
+
+[profile.dev.package.lyon_algorithms]
+opt-level = 3
+
+[profile.dev.package.lyon_geom]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.resvg]
+opt-level = 3
+
+[profile.dev.package.usvg]
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.icu_segmenter]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
 # Concat 的图形与语音依赖，提交与 `crates/engine/Cargo.toml` 一致
 [patch.crates-io]
 wgpu-core = { git = 'https://github.com/shotpoet/Concat', rev = 'c0258178a71094f1cf7df8e17c80d542eb170748' }
