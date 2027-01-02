@@ -277,4 +277,6 @@
 
 - 关闭弹窗调用 `dialog::leave` 或 `dialog::leave_in`，弹层由 `popup` 处理，可能被拦截的关闭只在确定关闭时播放。
 - 悬停底色用 `.wash(颜色)`，写在圆角之后、子元素之前。
+- 循环动画用 `motion::cycle`，每秒 30 帧。持续旋转的图标用 `motion::spin`，旋转期间不重建界面。
+- 点阵底纹用 `ui/dots.rs` 的 `Dots`，不逐点绘制。
 - 「减弱动态效果」在启动与窗口重新激活时由 `platform/motion.rs` 读取。

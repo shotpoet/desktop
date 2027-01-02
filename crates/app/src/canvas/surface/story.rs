@@ -106,7 +106,7 @@ impl Canvas {
             sweep.left_0().into_any_element()
         } else {
             sweep
-                .with_animation("story-sweep", Animation::new(Duration::from_millis(2800)).repeat(), |bar, t| {
+                .with_animation("story-sweep", ui::motion::cycle(2800), |bar, t| {
                     bar.left(relative(0.68 * (1. - (t * std::f32::consts::TAU).cos()) / 2.))
                 })
                 .into_any_element()
@@ -122,7 +122,7 @@ impl Canvas {
                 .h_flex()
                 .child(div().flex_1().h_full().bg(band(90., clear, p.surface_hover.opacity(0.7))))
                 .child(div().flex_1().h_full().bg(band(90., p.surface_hover.opacity(0.7), clear)))
-                .with_animation("story-gleam", Animation::new(Duration::from_millis(3600)).repeat(), move |d, t| {
+                .with_animation("story-gleam", ui::motion::cycle(3600), move |d, t| {
                     d.left(px(w * (1.9 * cubic_out((t * 1.4).min(1.)) - 0.9)))
                 })
         });

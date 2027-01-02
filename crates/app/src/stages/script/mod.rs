@@ -830,7 +830,7 @@ impl ScriptStage {
 
                 div().h(scale.px(16.)).w(relative(fraction)).rounded(scale.px(8.)).bg(p.surface_hover).with_animation(
                     ("script-skeleton", index),
-                    Animation::new(Duration::from_secs(2)).repeat().with_easing(pulsating_between(0.5, 1.)),
+                    crate::ui::motion::cycle(2000).with_easing(pulsating_between(0.5, 1.)),
                     |el, delta| el.opacity(delta),
                 )
             },

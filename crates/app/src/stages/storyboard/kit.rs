@@ -293,11 +293,7 @@ pub fn dropdown(
 
 /// 生成中的不定型进度环：20 的 `accent` 弧线旋转
 pub fn progress_ring(id: impl Into<ElementId>, size: f32, color: Rgba) -> impl IntoElement {
-    svg().path("icons/progress-ring.svg").size(px(size)).flex_none().text_color(color).with_animation(
-        id,
-        Animation::new(Duration::from_millis(1200)).repeat(),
-        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
-    )
+    crate::ui::motion::spin(svg().path("icons/progress-ring.svg").size(px(size)).flex_none().text_color(color), 1200).id(id)
 }
 
 /// 一团模糊光斑：用大半径的投影模拟模糊，缓慢往返漂移
@@ -322,7 +318,7 @@ pub fn blob(
                 spread_radius: px(0.),
                 inset: false,
             }])
-            .with_animation(id, Animation::new(Duration::from_millis(14000)).repeat().with_easing(ease_in_out), move |el, delta| {
+            .with_animation(id, crate::ui::motion::cycle(14000).with_easing(ease_in_out), move |el, delta| {
                 let wave = ((delta + phase) * std::f32::consts::TAU).sin();
 
                 el.ml(px(wave * 18.)).mt(px((wave * 0.8) * 10.))

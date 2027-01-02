@@ -95,14 +95,10 @@ pub(super) fn floating(id: &str, art: Img, still: bool) -> AnyElement {
     div()
         .relative()
         .child(art)
-        .with_animation(
-            SharedString::from(format!("blank-float-{id}")),
-            Animation::new(Duration::from_millis(3600)).repeat(),
-            |element, t| {
-                let wave = (t * std::f32::consts::TAU).sin();
-                element.top(px(3. * wave)).opacity(0.86 + 0.14 * wave)
-            },
-        )
+        .with_animation(SharedString::from(format!("blank-float-{id}")), ui::motion::cycle(3600), |element, t| {
+            let wave = (t * std::f32::consts::TAU).sin();
+            element.top(px(3. * wave)).opacity(0.86 + 0.14 * wave)
+        })
         .into_any_element()
 }
 

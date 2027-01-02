@@ -5,6 +5,7 @@ pub mod ai_label;
 pub mod avatar;
 pub mod button;
 pub mod dialog;
+pub mod dots;
 pub mod field;
 pub mod menu;
 pub mod model_icon;

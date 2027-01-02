@@ -112,6 +112,23 @@ pub fn element_tween(
     value
 }
 
+/// 循环播放的明暗、漂移与扫光，每秒 30 帧；`milliseconds` 取 100 的倍数，同时播放的循环动画在同一时刻重画
+pub fn cycle(milliseconds: u64) -> Animation {
+    Animation::new(Duration::from_millis(milliseconds)).repeat_synced().with_steps((milliseconds * 30 / 1000) as usize)
+}
+
+/// 放进自行计时的循环动画里，让界面每秒重画 30 帧
+pub fn tick(id: impl Into<ElementId>) -> impl IntoElement {
+    div().absolute().with_animation(id, cycle(1000), |tick, _| tick)
+}
+
+/// 图标持续旋转，`milliseconds` 一圈；旋转期间不重建界面
+pub fn spin(icon: Svg, milliseconds: u64) -> Svg {
+    icon.with_timed_transformation(
+        TimedTransformation::rotation(Duration::from_millis(milliseconds), Transformation::default()).with_max_fps(60.),
+    )
+}
+
 /// 登记正在显示的弹层或弹窗，同时清掉已关闭的
 pub(super) fn enlist(open: &mut Vec<WeakEntity<bool>>, leaving: &Entity<bool>) {
     let id = leaving.entity_id();

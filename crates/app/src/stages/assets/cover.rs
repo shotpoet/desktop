@@ -12,6 +12,7 @@ use crate::i18n::{t, t_with};
 use crate::images::Thumb;
 use crate::store::{AppStore, assets::current_version};
 use crate::theme::{Palette, Typography};
+use crate::ui::motion::tick;
 use crate::ui::{WindowCallback, icon};
 
 fn ease_in_out(x: f32) -> f32 {
@@ -28,7 +29,7 @@ pub fn ring_spinner(p: Palette, size: f32, opacity: f32) -> impl IntoElement {
     let rotation = cycle(2.0);
     let phase = cycle(1.5);
 
-    canvas(
+    let ring = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
             let unit = size / 20.0;
@@ -62,9 +63,13 @@ pub fn ring_spinner(p: Palette, size: f32, opacity: f32) -> impl IntoElement {
             }
         },
     )
-    .size(px(size))
-    .flex_none()
+    .size_full();
+
+    div().size(px(size)).flex_none().child(ring).child(tick("ring-tick"))
 }
+
+/// 光带每侧羽化的条数
+const FEATHER: usize = 18;
 
 /// 生成中的占位：`background` 底，一条模糊的 `surface` 斜向光带循环扫过；中央为 48 的类别图标与按进度切换的阶段文案
 pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32, fade: Option<(usize, f32)>) -> AnyElement {
@@ -81,6 +86,7 @@ pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32, fad
         .overflow_hidden()
         .bg(p.background)
         .opacity(opacity)
+        .child(tick("cover-tick"))
         .child(
             canvas(
                 |_, _, _| (),
@@ -94,31 +100,33 @@ pub fn generating_cover(p: Palette, kind: Kind, progress: f32, opacity: f32, fad
                     let half = width * 0.77 * 0.5 * std::f32::consts::SQRT_2;
                     let soft = 25.0 * std::f32::consts::SQRT_2;
                     let slope = height * 1.0;
-                    let step = 2.0;
-                    let mut x = center - half - soft;
+                    let core = (half - soft).max(0.0);
+                    let strip = (half + soft - core) / FEATHER as f32;
+                    let paint = |from: f32, to: f32, strength: f32, window: &mut Window| {
+                        let bottom = top + height;
+                        let mut path = PathBuilder::fill();
+
+                        path.move_to(point(px(from), px(bottom)));
+                        path.line_to(point(px(to), px(bottom)));
+                        path.line_to(point(px(to + slope), px(top)));
+                        path.line_to(point(px(from + slope), px(top)));
+                        path.close();
+
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, alpha(band, strength));
+                        }
+                    };
 
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                        while x < center + half + soft {
-                            let distance = (x + step * 0.5 - center).abs();
-                            let edge = ((half - distance) / soft * 0.5 + 0.5).clamp(0.0, 1.0);
+                        paint(center - core, center + core, 1.0, window);
+
+                        for index in 0..FEATHER {
+                            let near = core + index as f32 * strip;
+                            let edge = ((half - near - strip * 0.5) / soft * 0.5 + 0.5).clamp(0.0, 1.0);
                             let strength = edge * edge * (3.0 - 2.0 * edge);
 
-                            if strength > 0.01 {
-                                let mut path = PathBuilder::fill();
-                                let bottom = top + height;
-
-                                path.move_to(point(px(x), px(bottom)));
-                                path.line_to(point(px(x + step + 0.6), px(bottom)));
-                                path.line_to(point(px(x + step + 0.6 + slope), px(top)));
-                                path.line_to(point(px(x + slope), px(top)));
-                                path.close();
-
-                                if let Ok(path) = path.build() {
-                                    window.paint_path(path, alpha(band, strength));
-                                }
-                            }
-
-                            x += step;
+                            paint(center + near, center + near + strip, strength, window);
+                            paint(center - near - strip, center - near, strength, window);
                         }
                     });
                 },

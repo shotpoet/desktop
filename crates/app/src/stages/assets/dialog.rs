@@ -696,7 +696,7 @@ impl Render for AssetDialog {
         let width = f32::from(viewport.width).min(832.0) - 32.0;
         let width = width.min(800.0);
         let height = (f32::from(viewport.height) - 32.0).min(600.0);
-        let (adoptable, uploading, deleting, appearances, probe, pending_cover) = {
+        let (adoptable, uploading, deleting, appearances, probe) = {
             let source = self.store.read(cx);
             let adoptable = version
                 .as_ref()
@@ -704,7 +704,6 @@ impl Render for AssetDialog {
             let appearances =
                 source.board.as_ref().map(|board| asset_episodes(board).remove(&asset.key).unwrap_or_default()).unwrap_or_default();
             let probe = source.assets.delete_probe.clone().filter(|(key, _)| key == &asset.key);
-            let pending = version.as_ref().is_some_and(|version| version.status == "pending");
 
             (
                 adoptable,
@@ -712,13 +711,8 @@ impl Render for AssetDialog {
                 source.assets.deleting,
                 appearances,
                 probe,
-                pending,
             )
         };
-
-        if pending_cover {
-            window.request_animation_frame();
-        }
 
         let this = cx.entity();
         let options = {

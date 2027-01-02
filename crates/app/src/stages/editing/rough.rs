@@ -56,13 +56,7 @@ impl EditingStage {
             .role(Role::Button)
             .aria_label(label.clone())
             .tip(label.clone())
-            .when(busy, |button| {
-                button.child(icon("progress-ring", 16, p.accent).with_animation(
-                    "cut-rough-progress",
-                    Animation::new(std::time::Duration::from_millis(900)).repeat(),
-                    |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
-                ))
-            })
+            .when(busy, |button| button.child(crate::ui::motion::spin(icon("progress-ring", 16, p.accent), 900)))
             .when(!busy, |button| button.child(icon("enhance", 16, p.secondary)))
             .when(self.compact_cut_tools(), |button| button.px(px(8.)).flex_none())
             .when(!self.compact_cut_tools(), |button| button.child(div().min_w_0().truncate().child(label)))

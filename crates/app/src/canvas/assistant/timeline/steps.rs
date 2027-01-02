@@ -23,11 +23,7 @@ pub(in crate::canvas::assistant) fn rows<'a>(history: &'a [&'a Message]) -> impl
 }
 
 pub(super) fn spinner(id: impl Into<ElementId>, color: Rgba) -> impl IntoElement {
-    svg().path("icons/progress-ring.svg").size(px(14.)).flex_none().text_color(color).with_animation(
-        id,
-        Animation::new(Duration::from_millis(900)).repeat(),
-        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
-    )
+    crate::ui::motion::spin(svg().path("icons/progress-ring.svg").size(px(14.)).flex_none().text_color(color), 900).id(id)
 }
 
 impl Assistant {

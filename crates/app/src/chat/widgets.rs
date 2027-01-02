@@ -67,11 +67,7 @@ pub fn context_usage(percent: u8, p: Palette) -> Option<Stateful<Div>> {
 
 /// 生成中的不定型进度环：`accent` 弧线持续旋转
 pub fn spinner(id: impl Into<ElementId>, size: f32, color: Rgba) -> impl IntoElement {
-    svg().path("icons/progress-ring.svg").size(px(size)).flex_none().text_color(color).with_animation(
-        id,
-        Animation::new(Duration::from_millis(900)).repeat(),
-        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
-    )
+    crate::ui::motion::spin(svg().path("icons/progress-ring.svg").size(px(size)).flex_none().text_color(color), 900).id(id)
 }
 
 /// 淡入：220ms，元素以同一个 `id` 再次渲染时不重播；`id` 变化（如展开状态变化）时重新播放
@@ -83,7 +79,7 @@ pub fn fade_in<E: IntoElement + Styled + 'static>(element: E, id: impl Into<Elem
 
 /// 持续的明暗起伏：用在「正在……」这类工作中的文字上，近似旧界面的扫光
 pub fn pulse<E: IntoElement + Styled + 'static>(element: E, id: impl Into<ElementId>) -> impl IntoElement {
-    element.with_animation(id, Animation::new(Duration::from_millis(1600)).repeat(), |element, delta| {
+    element.with_animation(id, crate::ui::motion::cycle(1600), |element, delta| {
         element.opacity(0.55 + 0.45 * (delta * std::f32::consts::TAU).cos().abs())
     })
 }

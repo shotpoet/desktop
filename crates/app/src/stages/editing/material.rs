@@ -1,7 +1,6 @@
 //! 素材面板：七个页签与左侧分栏，素材与音频的列表，以及把素材拖进时间轴
 
 use std::collections::HashSet;
-use std::time::Duration;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::Input;
@@ -613,11 +612,7 @@ impl EditingStage {
                 .justify_center()
                 .rounded(px(8.))
                 .bg(p.surface_hover)
-                .child(icon("progress-ring", 16, p.secondary).with_animation(
-                    SharedString::from(format!("uploading-spin-{index}")),
-                    Animation::new(Duration::from_millis(900)).repeat(),
-                    |ring, delta| ring.with_transformation(Transformation::rotate(percentage(delta))),
-                ))
+                .child(crate::ui::motion::spin(icon("progress-ring", 16, p.secondary), 900))
                 .into_any_element()
         });
         let mut cards: Vec<AnyElement> = waiting.collect();

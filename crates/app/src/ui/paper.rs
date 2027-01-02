@@ -960,9 +960,7 @@ impl RenderOnce for Folder {
 
 /// 占位的明暗变化
 pub fn pulse(id: impl Into<ElementId>, child: Div) -> impl IntoElement {
-    child.with_animation(id, Animation::new(std::time::Duration::from_millis(1400)).repeat(), |element, t| {
-        element.opacity(0.55 + 0.45 * (1. - (t * 2. - 1.).abs()))
-    })
+    child.with_animation(id, crate::ui::motion::cycle(1400), |element, t| element.opacity(0.55 + 0.45 * (1. - (t * 2. - 1.).abs())))
 }
 
 /// 读取中的占位

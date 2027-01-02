@@ -132,14 +132,14 @@ impl AssetsStage {
         let assets: Vec<Asset> = board.assets.iter().filter(|asset| Kind::of(&asset.kind) == self.kind).cloned().collect();
         let episodes = asset_episodes(board);
         let credits = spendable(board);
-        let mut animating = false;
+        let mut fading = false;
         let mut cards: Vec<AnyElement> = Vec::new();
 
         for asset in &assets {
             let launching = source.assets.launching.contains(&asset.key);
             let state = track(source, asset, launching);
 
-            animating |= state.covered || state.described_mix.is_some();
+            fading |= (state.covered && !state.active) || state.described_mix.is_some();
 
             let quote = source.assets.quotes.as_ref().and_then(|quotes| quotes.get(&asset.key)).cloned();
 
@@ -161,7 +161,7 @@ impl AssetsStage {
             cards.push(self.new_card(p, source.assets.creating, card_width, &this, source, cx));
         }
 
-        if animating {
+        if fading {
             window.request_animation_frame();
         }
 

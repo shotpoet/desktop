@@ -15,6 +15,7 @@ use crate::stages::editing::export_center::{ExportCenter, ExportCenterEvent};
 use crate::stages::{Stage, StageEvent, assets::AssetsStage, editing::EditingStage, script::ScriptStage, storyboard::StoryboardStage};
 use crate::store::AppStore;
 use crate::theme::{Palette, ThemeExt, Typography};
+use crate::ui::dots::Dots;
 use crate::ui::icon;
 use crate::ui::wash::Wash as _;
 
@@ -377,34 +378,11 @@ impl WorkspaceView {
                 while step < 8. {
                     step *= 2.;
                 }
-                let radius = view.scale.max(0.5);
                 let card = view.card(stage, bounds.size);
-                let offset = |v: Pixels| (f32::from(v) + view.scale * 6.).rem_euclid(step);
-                let origin_x = f32::from(bounds.origin.x) + offset(card.origin.x);
-                let origin_y = f32::from(bounds.origin.y) + offset(card.origin.y);
-                let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                let columns = ((width - (origin_x - f32::from(bounds.origin.x))) / step).ceil().max(0.) as i32 + 1;
-                let rows = ((height - (origin_y - f32::from(bounds.origin.y))) / step).ceil().max(0.) as i32 + 1;
+                let center = |v: Pixels| f32::from(v) + view.scale * 6.;
+                let dots = Dots { step, size: view.scale.max(0.5) * 2., round: true, color };
 
-                for row in -1..rows {
-                    for column in -1..columns {
-                        let x = origin_x + column as f32 * step;
-                        let y = origin_y + row as f32 * step;
-
-                        if x < f32::from(bounds.origin.x)
-                            || y < f32::from(bounds.origin.y)
-                            || x > f32::from(bounds.origin.x) + width
-                            || y > f32::from(bounds.origin.y) + height
-                        {
-                            continue;
-                        }
-
-                        window.paint_quad(
-                            fill(Bounds::new(point(px(x - radius), px(y - radius)), size(px(radius * 2.), px(radius * 2.))), color)
-                                .corner_radii(px(radius)),
-                        );
-                    }
-                }
+                dots.paint(bounds, (center(card.origin.x), center(card.origin.y)), window);
             },
         )
         .absolute()

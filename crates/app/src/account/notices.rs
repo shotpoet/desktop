@@ -295,7 +295,7 @@ impl Render for Notices {
                 .children((0..3usize).map(|index| {
                     div().h(px(118.)).flex_none().rounded(px(12.)).bg(p.alpha1).with_animation(
                         ("notice-skeleton", index),
-                        Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+                        crate::ui::motion::cycle(1400),
                         |element, t| element.opacity(0.55 + 0.45 * (1. - (t * 2. - 1.).abs())),
                     )
                 }))

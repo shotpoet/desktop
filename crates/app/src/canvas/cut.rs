@@ -37,6 +37,8 @@ pub(super) struct Cut {
     view: CutView,
     /// 浮层正在淡出
     leaving: bool,
+    /// 浮层已经完全显示
+    settled: bool,
     height: Option<f32>,
     resize: Option<(f32, f32)>,
     pub(super) closing: bool,
@@ -56,6 +58,12 @@ impl Cut {
     pub(super) fn open(&self) -> bool {
         self.view != CutView::Closed
     }
+
+    /// 剪辑台铺满窗口，四周只露出边距
+    pub(super) fn covers(&self) -> bool {
+        self.full() && self.settled
+    }
+
     pub(super) fn full(&self) -> bool {
         self.view == CutView::Full
     }
@@ -728,6 +736,7 @@ impl Canvas {
         let stage = self.cut.stage.as_ref()?.clone();
         let full = self.cut.full();
         let shown = ui::motion::tween(window, "canvas-cut", if full { 1. } else { 0. }, 360, ui::motion::cubic_out);
+        self.cut.settled = full && shown >= 1.;
         if self.cut.leaving && shown < 0.01 {
             self.cut.leaving = false;
             cx.defer_in(window, |this, _, cx| {

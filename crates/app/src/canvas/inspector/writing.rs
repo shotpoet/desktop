@@ -543,7 +543,7 @@ impl Canvas {
             if still {
                 return row.into_any_element();
             }
-            row.with_animation(("writing-row", index), Animation::new(Duration::from_millis(2400)).repeat(), move |row, t| {
+            row.with_animation(("writing-row", index), motion::cycle(2400), move |row, t| {
                 let wave = ((t - index as f32 * 0.06) * std::f32::consts::TAU).cos();
                 row.opacity(0.72 + 0.28 * wave)
             })
@@ -554,7 +554,7 @@ impl Canvas {
             sweep.left_0().into_any_element()
         } else {
             sweep
-                .with_animation("writing-sweep", Animation::new(Duration::from_millis(2800)).repeat(), |bar, t| {
+                .with_animation("writing-sweep", motion::cycle(2800), |bar, t| {
                     let wave = (1. - (t * std::f32::consts::TAU).cos()) / 2.;
                     bar.left(relative(0.68 * wave))
                 })

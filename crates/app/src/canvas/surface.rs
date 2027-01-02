@@ -19,6 +19,7 @@ pub(super) use resize::Resize;
 pub(super) use tilt::Tilt;
 
 use super::*;
+use crate::ui::dots::Dots;
 use crate::ui::wash::Wash as _;
 use std::time::Instant;
 
@@ -587,23 +588,13 @@ impl Canvas {
         while step > 24. {
             step /= 2.;
         }
-        let dot = if p.dark { rgba(0xFFFFFF0D) } else { rgba(0x0000000D) };
+        let color = if p.dark { rgba(0xFFFFFF0D) } else { rgba(0x0000000D) };
+        let dots = Dots { step, size: 3., round: false, color };
         let measure = self.bounds.clone();
         canvas(
             move |bounds, _, _| measure.set(bounds),
             move |bounds, _, window, _| {
-                let w = f32::from(bounds.size.width);
-                let h = f32::from(bounds.size.height);
-                let at = |x, y| bounds.origin + point(px(x), px(y));
-                let mut y = pan.1.rem_euclid(step);
-                while y < h {
-                    let mut x = pan.0.rem_euclid(step);
-                    while x < w {
-                        window.paint_quad(fill(Bounds::new(at(x, y), size(px(3.), px(3.))), dot));
-                        x += step;
-                    }
-                    y += step;
-                }
+                dots.paint(bounds, (pan.0 + 1.5, pan.1 + 1.5), window);
                 for line in lines.iter() {
                     line.paint(bounds.origin, p, window);
                 }
@@ -681,6 +672,23 @@ impl Canvas {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// 节点连同投影完全被剪辑台挡住
+    fn under_cut(&self, node: &Value, window: &Window) -> bool {
+        /// 剪辑台的边距、圆角与节点投影之和
+        const EDGE: f32 = 60.;
+
+        let Some(rect) = self.boxes.get(key(node)).filter(|_| self.cut.covers()) else { return false };
+        let origin = self.bounds.get().origin;
+        let view = window.viewport_size();
+        let (x, y) = self.screen(rect.x, rect.y);
+        let (left, top) = (x + f32::from(origin.x), y + f32::from(origin.y));
+
+        left >= EDGE
+            && top - self.header_height(node, *rect) >= EDGE
+            && left + rect.w * self.scale <= f32::from(view.width) - EDGE
+            && top + rect.h * self.scale <= f32::from(view.height) - EDGE
     }
 
     pub(super) fn surface(&mut self, p: Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -788,6 +796,7 @@ impl Canvas {
             };
             let drop = target.filter(|(key, _)| *key == id).map(|(_, valid)| valid);
             if !self.studio.covers(id)
+                && !self.under_cut(n, window)
                 && let Some(card) = self.card(n, tags.get(id).map_or(&[], Vec::as_slice), drop, moving, p, cx)
             {
                 if moving || matches!(&self.drag, Some(Drag::Wire { source, moved: true, .. }) if !self.auto && source == id) {
