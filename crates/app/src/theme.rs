@@ -83,6 +83,11 @@ impl Palette {
         ..Self::DARK
     };
 
+    /// 跟随客户端外观的剪辑台与专业剪辑：深色用剪辑台的深色板，浅色不变
+    pub fn desk(self) -> Self {
+        if self.dark { Self::STUDIO } else { self }
+    }
+
     /// 悬浮面板的底色：侧栏、创作区、搜索框与对话栏
     pub fn panel(&self) -> Rgba {
         if self.dark { Self::DARK.surface_hover } else { self.surface }
@@ -343,6 +348,8 @@ thread_local! {
     static SCOPE: Cell<Option<Palette>> = const { Cell::new(None) };
     /// 组件库的输入框等取剪辑台色板
     static STUDIO: Cell<bool> = const { Cell::new(false) };
+    /// 专业剪辑已打开，组件库的输入框等跟随客户端外观取色
+    static DESK: Cell<bool> = const { Cell::new(false) };
 }
 
 impl ThemeExt for App {
@@ -358,9 +365,16 @@ pub fn set_studio(on: bool, cx: &mut App) {
     }
 }
 
-/// 组件库正在使用剪辑台色板
+/// 专业剪辑打开或关闭时，更换组件库的色板
+pub fn set_desk(on: bool, cx: &mut App) {
+    if DESK.replace(on) != on {
+        sync_components(cx);
+    }
+}
+
+/// 组件库固定使用剪辑台的深色板
 pub fn studio() -> bool {
-    STUDIO.get()
+    STUDIO.get() && !DESK.get()
 }
 
 /// `child` 及其中的视图在布局与绘制期间用 `palette` 代替当前主题
@@ -516,7 +530,11 @@ impl<T: Styled + Sized> Typography for T {}
 pub fn sync_components(cx: &mut App) {
     use gpui_kit::component::{Theme as Components, ThemeMode};
 
-    let palette = if STUDIO.get() { Palette::STUDIO } else { cx.theme() };
+    let palette = match (DESK.get(), STUDIO.get()) {
+        (true, _) => cx.theme().desk(),
+        (_, true) => Palette::STUDIO,
+        _ => cx.theme(),
+    };
     Components::change(if palette.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
 
     Components::update(cx, |theme| apply_palette(theme, palette));

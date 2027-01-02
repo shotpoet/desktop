@@ -843,11 +843,11 @@ impl EditingStage {
         });
     }
 
-    /// 剪辑台的色板：浮层与深色主题为剪辑台的深色板，其余为当前主题
+    /// 剪辑台的色板：浮层固定为深色，其余跟随客户端外观
     fn palette(&self, cx: &App) -> Palette {
         let p = cx.theme();
 
-        if self.cut_view == CutView::Full || p.dark { Palette::STUDIO } else { p }
+        if self.cut_view == CutView::Full { Palette::STUDIO } else { p.desk() }
     }
 
     /// 时间线用到的素材：资源库文件与段落视频的标识

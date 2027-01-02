@@ -383,7 +383,7 @@ impl Root {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 组件外观变化时以当前用户的主题选择为准，剪辑台浮层打开期间组件用剪辑台色板
+        // 组件外观变化时以当前用户的主题选择为准，剪辑台浮层打开期间组件固定为深色
         let dark = gpui_kit::component::Theme::global(cx).is_dark();
         if dark != cx.theme().dark && !crate::theme::studio() {
             let appearance = if dark { WindowAppearance::Dark } else { WindowAppearance::Light };
@@ -405,7 +405,7 @@ impl Render for Root {
                 .relative()
                 .size_full()
                 .font_family(crate::theme::FONT)
-                .child(crate::theme::scoped(crate::theme::Palette::STUDIO, editor))
+                .child(crate::theme::scoped(cx.theme().desk(), editor))
                 .child(crate::ui::overlays(cx))
                 .into_any_element();
         }

@@ -69,7 +69,8 @@ fn palette(p: Palette) -> HostColors {
 impl Studio {
     pub(super) fn sync_bar(&self, cx: &App) {
         let Some(editor) = &self.editor else { return };
-        editor.set_colors(true, palette(Palette::STUDIO));
+        let p = cx.theme().desk();
+        editor.set_colors(p.dark, palette(p));
         let store = self.store.read(cx);
         let progress = match self.cut.as_ref().and(store.export.job.as_ref()).map(|job| &job.phase) {
             Some(ExportPhase::Rendering(share)) => format!("{:.0}% · {}", share * 100., t("common.cancel")),

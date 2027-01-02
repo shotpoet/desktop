@@ -164,9 +164,13 @@ impl Studio {
             cx.notify();
         })
         .detach();
-        // 组件库的输入框与提示在专业剪辑打开期间用剪辑台色板
-        crate::theme::set_studio(true, cx);
-        cx.on_release(|_, cx| crate::theme::set_studio(false, cx)).detach();
+        cx.observe_global::<crate::theme::Theme>(|this, cx| {
+            this.sync_bar(cx);
+            cx.notify();
+        })
+        .detach();
+        crate::theme::set_desk(true, cx);
+        cx.on_release(|_, cx| crate::theme::set_desk(false, cx)).detach();
         cx.observe_window_activation(window, |this, window, _| {
             if !window.is_window_active() {
                 this.modifiers(Modifiers::default());
@@ -275,7 +279,7 @@ impl Studio {
             Language::ZhCn => "zh-Hans",
             other => other.code(),
         };
-        editor.open(path, lang, true)?;
+        editor.open(path, lang, cx.theme().dark)?;
         if self.cut.is_some() && project::remember(path).is_err() {
             toast::error(cx, t("studio.rememberFailed"));
         }
