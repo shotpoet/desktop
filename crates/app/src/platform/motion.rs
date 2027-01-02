@@ -1,6 +1,8 @@
 //! 系统的「减弱动态效果」设置：启动时与窗口重新激活时读取
 
 use gpui_kit::App;
+#[cfg(target_os = "linux")]
+use gpui_kit::AppContext as _;
 
 use crate::ui::motion::set_still;
 
