@@ -1,0 +1,49 @@
+# 蓝色贴纸字
+category = "Variety"
+order = 220
+
+[locale.zh-CN]
+name = "蓝色贴纸字"
+words = "这一局稳了"
+font = "butter"
+size = 0.09
+
+[locale.zh-TW]
+name = "藍色貼紙字"
+words = "這一局穩了"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Blue Sticker"
+words = "We got this"
+family = "Anton"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "青いステッカー"
+words = "これは勝てる"
+font = "thorn"
+size = 0.078
+
+[locale.es]
+name = "Pegatina azul"
+words = "¡Ganado!"
+family = "Anton"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+color = "#1f7bff"
+
+[style.finish]
+outlines = [{ color = "#ffffff", width = 0.11 }]
+shadows = [{ color = "#00000080", angle = 90, distance = 0.08, blur = 0.1, spread = 0.1 }]
+
+[motion]
+enter = "pop"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

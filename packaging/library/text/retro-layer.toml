@@ -1,0 +1,49 @@
+# 复古叠层
+category = "Solid"
+order = 390
+
+[locale.zh-CN]
+name = "复古叠层"
+words = "老街南货店"
+font = "serif-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "復古疊層"
+words = "老街南貨店"
+font = "serif-heavy"
+size = 0.09
+
+[locale.en]
+name = "Retro Layer"
+words = "Corner Store"
+family = "Abril Fatface"
+weight = 400
+size = 0.079
+
+[locale.ja]
+name = "レトロ重ね"
+words = "下町の商店"
+font = "serif-heavy"
+size = 0.09
+
+[locale.es]
+name = "Capa retro"
+words = "La tienda"
+family = "Abril Fatface"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+color = "#fbeccb"
+
+[style.finish]
+outlines = [{ color = "#20403c", width = 0.03 }]
+depth = { color = "#d9683c", angle = 45, distance = 0.1 }
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

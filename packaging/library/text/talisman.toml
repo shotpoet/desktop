@@ -1,0 +1,52 @@
+# 符咒
+category = "Drama"
+order = 170
+
+[locale.zh-CN]
+name = "符咒"
+words = "此地不宜久留"
+font = "talisman"
+size = 0.071
+
+[locale.zh-TW]
+name = "符咒"
+words = "此地不宜久留"
+font = "woodblock"
+size = 0.071
+
+[locale.en]
+name = "Talisman"
+words = "Leave this place"
+family = "Mystery Quest"
+weight = 400
+size = 0.064
+
+[locale.ja]
+name = "護符"
+words = "長居は無用"
+font = "woodblock"
+size = 0.086
+
+[locale.es]
+name = "Talismán"
+words = "No te quedes"
+family = "Mystery Quest"
+weight = 400
+size = 0.079
+
+[style]
+shadow = false
+color = "#c8201a"
+background = "#e9c46a"
+backgroundPaddingX = 0.03
+backgroundPaddingY = 0.02
+backgroundRadius = 0.0
+
+[style.finish]
+plate = { edge = "#7a1410", edgeWidth = 0.03 }
+
+[motion]
+enter = "zoom-in"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

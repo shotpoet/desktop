@@ -1,0 +1,49 @@
+# 蓝色斜条
+category = "Plate"
+order = 430
+
+[locale.zh-CN]
+name = "蓝色斜条"
+words = "进度播报"
+font = "slant"
+size = 0.09
+
+[locale.zh-TW]
+name = "藍色斜條"
+words = "進度播報"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Blue Slant"
+words = "Update"
+font = "slant"
+size = 0.09
+
+[locale.ja]
+name = "青い斜め帯"
+words = "進み具合"
+font = "sans-heavy"
+size = 0.09
+
+[locale.es]
+name = "Franja azul"
+words = "Avances"
+font = "slant"
+size = 0.09
+
+[style]
+shadow = false
+background = "#1657ff"
+backgroundPaddingX = 0.04
+backgroundPaddingY = 0.014
+backgroundRadius = 0.0
+
+[style.finish]
+plate = { slant = 0.3 }
+
+[motion]
+enter = "slide-right"
+enterSeconds = 0.4
+exit = "slide-right"
+exitSeconds = 0.3

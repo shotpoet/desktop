@@ -1,0 +1,48 @@
+# 小声吐槽
+category = "Variety"
+order = 230
+
+[locale.zh-CN]
+name = "小声吐槽"
+words = "（其实没听懂）"
+font = "kai"
+size = 0.05
+
+[locale.zh-TW]
+name = "小聲吐槽"
+words = "（其實沒聽懂）"
+font = "kai"
+size = 0.05
+
+[locale.en]
+name = "Side Note"
+words = "(I got lost)"
+family = "Caveat Brush"
+weight = 400
+size = 0.05
+
+[locale.ja]
+name = "小声のツッコミ"
+words = "（わかってない）"
+font = "kai"
+size = 0.05
+
+[locale.es]
+name = "Comentario"
+words = "(No entendí)"
+family = "Caveat Brush"
+weight = 400
+size = 0.05
+
+[style]
+shadow = false
+color = "#2f7d4f"
+
+[style.finish]
+outlines = [{ color = "#f4fff7", width = 0.1 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

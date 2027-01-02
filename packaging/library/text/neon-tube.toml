@@ -1,0 +1,49 @@
+# 空心灯管
+category = "Glow"
+order = 300
+
+[locale.zh-CN]
+name = "空心灯管"
+words = "营业中"
+font = "butter"
+size = 0.12
+
+[locale.zh-TW]
+name = "空心燈管"
+words = "營業中"
+font = "sans-heavy"
+size = 0.12
+
+[locale.en]
+name = "Neon Tube"
+words = "OPEN"
+family = "Anton"
+weight = 400
+size = 0.12
+
+[locale.ja]
+name = "ネオン管"
+words = "営業中"
+font = "thorn"
+size = 0.12
+
+[locale.es]
+name = "Tubo de neón"
+words = "ABIERTO"
+family = "Anton"
+weight = 400
+size = 0.12
+
+[style]
+shadow = false
+
+[style.finish]
+hollow = true
+outlines = [{ color = "#ffd9a0", width = 0.03 }]
+shadows = [{ color = "#ff7a1a8c", angle = 90, distance = 0.0, blur = 0.7, spread = 0.08 }, { color = "#ff7a1ae6", angle = 90, distance = 0.0, blur = 0.18, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

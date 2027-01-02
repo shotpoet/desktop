@@ -52,6 +52,7 @@ Use `⌘F` (`Ctrl+F` on Windows and Linux) to search and `⌘N` (`Ctrl+N`) to cr
 Open **Studio** in the workbench or canvas timeline to use Concat's media, player, parameters, timeline and export controls in the same window. The first time you open an edit, ShotPoet converts its tracks, clips and effects to a local project and copies the media it uses into the project folder. Choose **Project media** to import more assets or drag files from your computer into the editor.
 
 - The tabs at the top of the media panel are Media, Audio, Text, Captions, Transitions, Effects and Adjust. **Smart tools** in the top right offers auto captions, the transcript and text to speech.
+- The Text and Transitions tabs also list online assets. A card with a download icon is saved to your computer when you click it or drag it to the timeline. In **Settings**, you can turn online assets off or clear the downloaded files.
 - Double-click a title in the preview to edit it. Select a caption to edit, split or merge lines in the **Caption list** on the right. Use the **Text** panel to style a single caption or apply the style to all captions.
 - **Back** saves the local project and returns to the previous page. The project list selects the project you just edited. Each workbench or canvas edit remembers its own last open project.
 - In the workbench or canvas, **Local projects** in **Editor options** lets you switch versions. Use **New from current edit** to bring in changes from the original timeline as a separate project. Applying a template also creates a project.

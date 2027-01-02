@@ -1,0 +1,48 @@
+# 霓虹粉
+category = "Glow"
+order = 280
+
+[locale.zh-CN]
+name = "霓虹粉"
+words = "午夜电台"
+font = "sans-bold"
+size = 0.09
+
+[locale.zh-TW]
+name = "霓虹粉"
+words = "午夜電台"
+font = "sans-bold"
+size = 0.09
+
+[locale.en]
+name = "Neon Pink"
+words = "Midnight Radio"
+family = "Montserrat"
+weight = 700
+size = 0.06
+
+[locale.ja]
+name = "ネオンピンク"
+words = "深夜ラジオ"
+font = "sans-bold"
+size = 0.09
+
+[locale.es]
+name = "Neón rosa"
+words = "Radio nocturna"
+family = "Montserrat"
+weight = 700
+size = 0.06
+
+[style]
+shadow = false
+color = "#ffe6f5"
+
+[style.finish]
+shadows = [{ color = "#ff2e938c", angle = 90, distance = 0.0, blur = 0.9, spread = 0.08 }, { color = "#ff2e93e6", angle = 90, distance = 0.0, blur = 0.25, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

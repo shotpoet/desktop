@@ -1,0 +1,60 @@
+# 地点时间
+category = "Drama"
+order = 100
+offsetY = 0.34
+
+[locale.zh-CN]
+name = "地点时间"
+words = "江城 · 外滩\n晚上 9:40"
+font = "sans-bold"
+size = 0.045
+tracking = 0.006
+
+[locale.zh-TW]
+name = "地點時間"
+words = "江城 · 外灘\n晚上 9:40"
+font = "sans-bold"
+size = 0.045
+tracking = 0.006
+
+[locale.en]
+name = "Place and Time"
+words = "The Waterfront\n9:40 PM"
+family = "Montserrat"
+weight = 700
+size = 0.045
+tracking = 0.0018
+
+[locale.ja]
+name = "場所と時刻"
+words = "港町 · 波止場\n午後 9:40"
+font = "sans-bold"
+size = 0.045
+tracking = 0.006
+
+[locale.es]
+name = "Lugar y hora"
+words = "El puerto\n21:40"
+family = "Montserrat"
+weight = 700
+size = 0.045
+tracking = 0.0018
+
+[style]
+shadow = false
+align = "left"
+lineHeight = 1.5
+
+[style.finish]
+shadows = [{ color = "#000000b3", angle = 90, distance = 0.03, blur = 0.2, spread = 0.0 }]
+
+# 第 2 行单独的样式
+[line]
+index = 1
+color = "#ffffffb3"
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

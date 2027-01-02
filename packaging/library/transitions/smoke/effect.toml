@@ -1,0 +1,32 @@
+format = 2
+
+[effect]
+id = "shotpoet.smoke"
+name = "Smoke"
+kind = "transition"
+category = "Mask"
+order = 140
+
+[[param]]
+key = "colour"
+label = "Colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 3638354687
+
+[[param]]
+key = "softness"
+label = "Softness"
+default = 60
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.36

@@ -1,0 +1,53 @@
+# 黑底白字
+category = "Plate"
+order = 410
+
+[locale.zh-CN]
+name = "黑底白字"
+words = "先说结论\n这样做更省事"
+font = "sans-bold"
+size = 0.06
+
+[locale.zh-TW]
+name = "黑底白字"
+words = "先說結論\n這樣做更省事"
+font = "sans-bold"
+size = 0.06
+
+[locale.en]
+name = "Black Label"
+words = "Here's the deal\nDo it this way"
+family = "Montserrat"
+weight = 700
+size = 0.058
+
+[locale.ja]
+name = "黒帯白文字"
+words = "結論から言うと\nこれが一番早い"
+font = "sans-bold"
+size = 0.06
+
+[locale.es]
+name = "Etiqueta negra"
+words = "En resumen\nhazlo así"
+family = "Montserrat"
+weight = 700
+size = 0.06
+
+[style]
+shadow = false
+align = "left"
+lineHeight = 1.5
+background = "#111113"
+backgroundPaddingX = 0.018
+backgroundPaddingY = 0.008
+backgroundRadius = 0.0
+
+[style.finish]
+plate = { byLine = true }
+
+[motion]
+enter = "slide-right"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

@@ -1,0 +1,48 @@
+# 彩色跳字
+category = "Variety"
+order = 210
+
+[locale.zh-CN]
+name = "彩色跳字"
+words = "周末快乐出发"
+font = "happy"
+size = 0.085
+
+[locale.zh-TW]
+name = "彩色跳字"
+words = "週末快樂出發"
+font = "child"
+size = 0.078
+
+[locale.en]
+name = "Rainbow Hop"
+words = "Weekend!"
+family = "Bangers"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "カラフル文字"
+words = "週末だ！"
+font = "child"
+size = 0.09
+
+[locale.es]
+name = "Arcoíris"
+words = "¡Fin de semana!"
+family = "Bangers"
+weight = 400
+size = 0.087
+
+[style]
+shadow = false
+
+[style.finish]
+turns = ["#ff5d5d", "#ffb02e", "#3ecf6b", "#3aa7ff", "#a66bff"]
+outlines = [{ color = "#ffffff", width = 0.07 }, { color = "#2b2340", width = 0.04 }]
+
+[motion]
+enter = "drop"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

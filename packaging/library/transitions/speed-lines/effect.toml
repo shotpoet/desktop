@@ -1,0 +1,32 @@
+format = 2
+
+[effect]
+id = "shotpoet.speed-lines"
+name = "Speed Lines"
+kind = "transition"
+category = "Comic"
+order = 220
+
+[[param]]
+key = "colour"
+label = "Colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 255
+
+[[param]]
+key = "lines"
+label = "Lines"
+default = 50
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.36

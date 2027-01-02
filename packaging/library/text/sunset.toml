@@ -1,0 +1,48 @@
+# 落日
+category = "Gradient"
+order = 330
+
+[locale.zh-CN]
+name = "落日"
+words = "追着落日跑"
+font = "sans-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "落日"
+words = "追著落日跑"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Sunset"
+words = "Chase the Sun"
+family = "Montserrat"
+weight = 900
+size = 0.062
+
+[locale.ja]
+name = "夕焼け"
+words = "夕日を追って"
+font = "sans-heavy"
+size = 0.082
+
+[locale.es]
+name = "Atardecer"
+words = "Tras el sol"
+family = "Montserrat"
+weight = 900
+size = 0.09
+
+[style]
+shadow = false
+
+[style.finish]
+blend = { colors = ["#ffe08a", "#ff7a59", "#c2348b"], at = [0.15, 0.55, 0.95], angle = 90, whole = false }
+shadows = [{ color = "#00000073", angle = 90, distance = 0.06, blur = 0.15, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

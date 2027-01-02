@@ -1,0 +1,60 @@
+# 集数
+category = "Drama"
+order = 80
+
+[locale.zh-CN]
+name = "集数"
+words = "第 1 集\n重逢"
+font = "serif-heavy"
+size = 0.09
+tracking = 0.02
+
+[locale.zh-TW]
+name = "集數"
+words = "第 1 集\n重逢"
+font = "serif-heavy"
+size = 0.09
+tracking = 0.02
+
+[locale.en]
+name = "Episode"
+words = "Episode 1\nReunion"
+family = "Abril Fatface"
+weight = 400
+size = 0.09
+tracking = 0.006
+
+[locale.ja]
+name = "話数"
+words = "第 1 話\n再会"
+font = "serif-heavy"
+size = 0.09
+tracking = 0.02
+
+[locale.es]
+name = "Episodio"
+words = "Episodio 1\nReencuentro"
+family = "Abril Fatface"
+weight = 400
+size = 0.071
+tracking = 0.006
+
+[style]
+shadow = false
+color = "#fff6e0"
+lineHeight = 1.35
+
+[style.finish]
+shadows = [{ color = "#000000b3", angle = 90, distance = 0.03, blur = 0.3, spread = 0.0 }]
+
+# 第 1 行单独的样式
+[line]
+index = 0
+fontScale = 0.45
+color = "#e9cf96"
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

@@ -1,0 +1,56 @@
+# 人物介绍
+category = "Drama"
+order = 90
+offsetY = 0.18
+
+[locale.zh-CN]
+name = "人物介绍"
+words = "林晚\n沈氏集团继承人"
+font = "serif-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "人物介紹"
+words = "林晚\n沈氏集團繼承人"
+font = "serif-heavy"
+size = 0.09
+
+[locale.en]
+name = "Character Intro"
+words = "Lin Wan\nHeir to Shen Group"
+family = "Abril Fatface"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "人物紹介"
+words = "林 晩\n沈グループ後継者"
+font = "serif-heavy"
+size = 0.09
+
+[locale.es]
+name = "Personaje"
+words = "Lin Wan\nHeredera del grupo Shen"
+family = "Abril Fatface"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+align = "left"
+lineHeight = 1.35
+
+[style.finish]
+shadows = [{ color = "#000000cc", angle = 90, distance = 0.03, blur = 0.25, spread = 0.0 }]
+
+# 第 2 行单独的样式
+[line]
+index = 1
+fontScale = 0.4
+color = "#f1d9a6"
+
+[motion]
+enter = "slide-right"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

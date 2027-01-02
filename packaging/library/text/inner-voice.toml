@@ -1,0 +1,49 @@
+# 内心独白
+category = "Drama"
+order = 110
+offsetY = 0.3
+
+[locale.zh-CN]
+name = "内心独白"
+words = "他怎么会在这里……"
+font = "kai"
+size = 0.054
+
+[locale.zh-TW]
+name = "內心獨白"
+words = "他怎麼會在這裡……"
+font = "kai"
+size = 0.054
+
+[locale.en]
+name = "Inner Voice"
+words = "Why is he here…"
+family = "Caveat Brush"
+weight = 400
+size = 0.055
+
+[locale.ja]
+name = "心の声"
+words = "どうしてここに……"
+font = "kai"
+size = 0.054
+
+[locale.es]
+name = "Voz interior"
+words = "¿Qué hace aquí…?"
+family = "Caveat Brush"
+weight = 400
+size = 0.055
+
+[style]
+shadow = false
+color = "#eaf3ff"
+
+[style.finish]
+shadows = [{ color = "#7fb2ff8c", angle = 90, distance = 0.0, blur = 1.1, spread = 0.08 }, { color = "#7fb2ffe6", angle = 90, distance = 0.0, blur = 0.3, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

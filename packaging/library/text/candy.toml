@@ -1,0 +1,49 @@
+# 糖果
+category = "Solid"
+order = 400
+
+[locale.zh-CN]
+name = "糖果"
+words = "甜甜的一天"
+font = "happy"
+size = 0.09
+
+[locale.zh-TW]
+name = "糖果"
+words = "甜甜的一天"
+font = "child"
+size = 0.09
+
+[locale.en]
+name = "Candy"
+words = "Sweet Day"
+family = "Bangers"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "キャンディ"
+words = "あまい一日"
+font = "child"
+size = 0.09
+
+[locale.es]
+name = "Caramelo"
+words = "Dulce día"
+family = "Bangers"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+
+[style.finish]
+blend = { colors = ["#ffffff", "#ffb1d8"], at = [0.1, 0.8], angle = 90, whole = false }
+outlines = [{ color = "#ff5fae", width = 0.05 }]
+depth = { color = "#b8266f", angle = 90, distance = 0.1 }
+
+[motion]
+enter = "squash"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

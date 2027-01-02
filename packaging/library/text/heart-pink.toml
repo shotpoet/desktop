@@ -1,0 +1,49 @@
+# 心动粉字
+category = "Variety"
+order = 190
+
+[locale.zh-CN]
+name = "心动粉字"
+words = "心动了心动了"
+font = "happy"
+size = 0.084
+
+[locale.zh-TW]
+name = "心動粉字"
+words = "心動了心動了"
+font = "child"
+size = 0.078
+
+[locale.en]
+name = "Heartbeat Pink"
+words = "My heart!"
+family = "Bangers"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "ときめきピンク"
+words = "ときめいた！"
+font = "child"
+size = 0.078
+
+[locale.es]
+name = "Rosa latido"
+words = "¡Mi corazón!"
+family = "Bangers"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+color = "#ffffff"
+
+[style.finish]
+outlines = [{ color = "#ff5d9e", width = 0.07 }, { color = "#ffd3e4", width = 0.05 }]
+shadows = [{ color = "#b0265f80", angle = 90, distance = 0.1, blur = 0.12, spread = 0.0 }]
+
+[motion]
+enter = "pop"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

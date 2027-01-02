@@ -1,0 +1,47 @@
+# 醒目标题
+category = "Basic"
+order = 10
+
+[locale.zh-CN]
+name = "醒目标题"
+words = "山海之间"
+font = "sans-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "醒目標題"
+words = "山海之間"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Headline"
+words = "Open Road"
+family = "Montserrat"
+weight = 900
+size = 0.082
+
+[locale.ja]
+name = "大見出し"
+words = "山と海の間"
+font = "sans-heavy"
+size = 0.09
+
+[locale.es]
+name = "Titular"
+words = "Mar y monte"
+family = "Montserrat"
+weight = 900
+size = 0.071
+
+[style]
+shadow = false
+
+[style.finish]
+shadows = [{ color = "#00000099", angle = 90, distance = 0.05, blur = 0.18, spread = 0.0 }]
+
+[motion]
+enter = "rise"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

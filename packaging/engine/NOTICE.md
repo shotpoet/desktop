@@ -5,7 +5,7 @@ ShotPoet 的专业剪辑界面、预览、播放与导出使用 Concat 的源码
 ## Concat
 
 - 上游为 `https://github.com/jub0t/Concat`。源码基于 `v0.2.15`，同步至 `https://github.com/shotpoet/Concat/tree/09ec953ff2f3f3659065399c3db1dceb04acd150`，版权归 Jareer Abdullah 和 Concat 贡献者所有，采用 GNU AGPL 第 3 版或更高版本。ShotPoet 的许可证文件 `LICENSE` 包含 AGPL 第 3 版正文。
-- ShotPoet 使用的修改版源码见 `https://github.com/shotpoet/Concat/tree/eb416d2fd16ad9d3faf99b0e3fa7d19e237e8269`。该版本于 2027 年 1 月 2 日修改，包含嵌入式窗口、宿主输入、主题和译名、工程与模板管理、剪辑工作区布局、资源目录及导出进程。依赖版本见 `crates/engine/Cargo.toml` 和 `Cargo.lock`。
+- ShotPoet 使用的修改版源码见 `https://github.com/shotpoet/Concat/tree/b40b9388897118421890bc6ce98bf9399b3a115d`。该版本于 2027 年 1 月 2 日修改，包含嵌入式窗口、宿主输入、主题和译名、工程与模板管理、剪辑工作区布局、在线素材、资源目录及导出进程。依赖版本见 `crates/engine/Cargo.toml` 和 `Cargo.lock`。
 - 「Concat」名称与标识归 Jareer Abdullah 所有，此处仅用于说明来源。
 - 第三方组件来源见上述源码的 `THIRD_PARTY_NOTICES.md`。随包分发的剪辑组件许可和署名见 `LICENSES-STUDIO.txt`。FFmpeg 的来源和构建配置见本安装包的 `NOTICE.md`。
 
@@ -50,6 +50,32 @@ Bungee、Eigen 与 PFFFT 的源码和许可正文在 Concat 源码的 `src/crate
 | Kokoro-82M，用于配音 | `https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX` | Apache-2.0 |
 | Chatterbox Turbo，用于配音 | `https://huggingface.co/ResembleAI/chatterbox-turbo-ONNX` | MIT |
 | Kyutai Pocket TTS，用于配音 | `https://huggingface.co/KevinAHM/pocket-tts-onnx` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+## 使用时下载的字体
+
+专业剪辑的文字样式使用以下字体，按需下载到用户数据目录的 `studio/`。均采用 SIL OFL 1.1，由 `packaging/library/fonts.py` 裁剪并改名，版权与许可写入字体的名称表。
+
+| 字体 | 来源 |
+| --- | --- |
+| 思源黑体 Bold、Heavy | `https://github.com/adobe-fonts/source-han-sans` |
+| 思源宋体 SemiBold、Heavy | `https://github.com/adobe-fonts/source-han-serif` |
+| 站酷快乐体 | `https://github.com/google/fonts/tree/main/ofl/zcoolkuaile` |
+| 站酷庆科黄油体 | `https://github.com/google/fonts/tree/main/ofl/zcoolqingkehuangyou` |
+| 得意黑 | `https://github.com/atelier-anchor/smiley-sans` |
+| 霞鹜文楷 Medium | `https://github.com/lxgw/LxgwWenKai` |
+| 马善政毛笔楷书 | `https://github.com/google/fonts/tree/main/ofl/mashanzheng` |
+| 钟齐志莽行书 | `https://github.com/google/fonts/tree/main/ofl/zhimangxing` |
+| 龙藏体 | `https://github.com/google/fonts/tree/main/ofl/longcang` |
+| 抖音美好体 | `https://github.com/bytedance/fonts` |
+| 铁蒺藜体 | `https://github.com/Buernia/Tiejili` |
+| 童趣体 | `https://github.com/Des-Magmeta/ChildFunSans` |
+| 霞鹜漫黑 | `https://github.com/lxgw/LxgwMarkerGothic` |
+| 朱雀仿宋 | `https://github.com/TrionesType/zhuque` |
+| 香萃刻宋 | `https://github.com/Miiiller/Xiangcui-Kesong` |
+| 道源符体 | `https://github.com/Losketch/daoist-sigi-source` |
+| 975 圆体 | `https://github.com/lxgw/975Yuan` |
+| 小赖字体 | `https://github.com/lxgw/kose-font` |
+| 缝合像素 12px | `https://github.com/TakWolf/fusion-pixel-font` |
 
 ## ONNX Runtime
 

@@ -1,0 +1,48 @@
+# 童趣
+category = "Variety"
+order = 260
+
+[locale.zh-CN]
+name = "童趣"
+words = "小熊去上学"
+font = "child"
+size = 0.09
+
+[locale.zh-TW]
+name = "童趣"
+words = "小熊去上學"
+font = "child"
+size = 0.09
+
+[locale.en]
+name = "Childlike"
+words = "Little Bear"
+family = "Londrina Solid"
+weight = 900
+size = 0.09
+
+[locale.ja]
+name = "こども風"
+words = "くまさん登校"
+font = "child"
+size = 0.08
+
+[locale.es]
+name = "Infantil"
+words = "El osito"
+family = "Londrina Solid"
+weight = 900
+size = 0.09
+
+[style]
+shadow = false
+
+[style.finish]
+turns = ["#ffcf33", "#7ed957", "#5cc8ff", "#ff8fb1"]
+outlines = [{ color = "#ffffff", width = 0.05 }, { color = "#5b3a1e", width = 0.05 }]
+
+[motion]
+enter = "drop"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

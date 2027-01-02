@@ -1,0 +1,25 @@
+format = 2
+
+[effect]
+id = "shotpoet.card-stack"
+name = "Card Stack"
+kind = "transition"
+category = "Interface"
+order = 360
+
+[[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1, 2, 3]
+labels = ["Up", "Down", "Left", "Right"]
+default = 0
+min = 0
+max = 3
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.5

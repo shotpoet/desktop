@@ -1,0 +1,33 @@
+format = 2
+
+[effect]
+id = "shotpoet.heartbeat"
+name = "Heartbeat"
+kind = "transition"
+category = "Story"
+order = 190
+
+[[param]]
+key = "strength"
+label = "Strength"
+default = 60
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[[param]]
+key = "vignette"
+label = "Vignette"
+default = 60
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.47

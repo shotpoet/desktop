@@ -1,0 +1,49 @@
+# 刻本
+category = "Handwriting"
+order = 520
+
+[locale.zh-CN]
+name = "刻本"
+words = "山海异闻录"
+font = "woodblock"
+size = 0.096
+
+[locale.zh-TW]
+name = "刻本"
+words = "山海異聞錄"
+font = "woodblock"
+size = 0.096
+
+[locale.en]
+name = "Woodblock"
+words = "Strange Tales"
+family = "Abril Fatface"
+weight = 400
+size = 0.077
+
+[locale.ja]
+name = "木版本"
+words = "山海奇譚"
+font = "woodblock"
+size = 0.1
+
+[locale.es]
+name = "Xilografía"
+words = "Relatos extraños"
+family = "Abril Fatface"
+weight = 400
+size = 0.062
+
+[style]
+shadow = false
+color = "#f3e3c3"
+
+[style.finish]
+outlines = [{ color = "#3a1d12", width = 0.03 }]
+shadows = [{ color = "#000000b3", angle = 90, distance = 0.05, blur = 0.15, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

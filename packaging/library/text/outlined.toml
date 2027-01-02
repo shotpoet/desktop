@@ -1,0 +1,46 @@
+# 黑边白字
+category = "Basic"
+order = 20
+
+[locale.zh-CN]
+name = "黑边白字"
+words = "今天也要加油"
+font = "sans-bold"
+size = 0.07
+
+[locale.zh-TW]
+name = "黑邊白字"
+words = "今天也要加油"
+font = "sans-bold"
+size = 0.07
+
+[locale.en]
+name = "Black Outline"
+words = "Keep Going"
+family = "Montserrat"
+weight = 700
+size = 0.07
+
+[locale.ja]
+name = "黒フチ白文字"
+words = "今日もがんばる"
+font = "sans-bold"
+size = 0.067
+
+[locale.es]
+name = "Contorno negro"
+words = "Sigue adelante"
+family = "Montserrat"
+weight = 700
+size = 0.06
+
+[style]
+shadow = false
+strokeWidth = 0.008
+strokeColor = "#111111"
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

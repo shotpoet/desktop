@@ -1,0 +1,25 @@
+format = 2
+
+[effect]
+id = "shotpoet.film-advance"
+name = "Film Advance"
+kind = "transition"
+category = "Film"
+order = 270
+
+[[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1]
+labels = ["Up", "Down"]
+default = 0
+min = 0
+max = 1
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.46

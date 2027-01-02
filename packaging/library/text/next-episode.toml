@@ -1,0 +1,50 @@
+# 下集预告
+category = "Drama"
+order = 140
+
+[locale.zh-CN]
+name = "下集预告"
+words = "下集预告"
+font = "slant"
+size = 0.09
+
+[locale.zh-TW]
+name = "下集預告"
+words = "下集預告"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Next Episode"
+words = "Next Episode"
+font = "slant"
+size = 0.08
+
+[locale.ja]
+name = "次回予告"
+words = "次回予告"
+font = "sans-heavy"
+size = 0.09
+
+[locale.es]
+name = "Próximo episodio"
+words = "Próximamente"
+font = "slant"
+size = 0.072
+
+[style]
+shadow = false
+background = "#d3202e"
+backgroundPaddingX = 0.04
+backgroundPaddingY = 0.014
+backgroundRadius = 0.0
+
+[style.finish]
+plate = { slant = 0.28 }
+shadows = [{ color = "#5a0009", angle = 45, distance = 0.05, blur = 0, spread = 0.0 }]
+
+[motion]
+enter = "slide-right"
+enterSeconds = 0.4
+exit = "slide-left"
+exitSeconds = 0.3

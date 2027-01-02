@@ -1,0 +1,52 @@
+# 宋体标题
+category = "Basic"
+order = 30
+
+[locale.zh-CN]
+name = "宋体标题"
+words = "长夜将明"
+font = "serif-semibold"
+size = 0.09
+tracking = 0.02
+
+[locale.zh-TW]
+name = "宋體標題"
+words = "長夜將明"
+font = "serif-semibold"
+size = 0.09
+tracking = 0.02
+
+[locale.en]
+name = "Serif Title"
+words = "Before Dawn"
+family = "DM Serif Display"
+weight = 400
+size = 0.076
+tracking = 0.006
+
+[locale.ja]
+name = "明朝タイトル"
+words = "夜明け前"
+font = "serif-semibold"
+size = 0.09
+tracking = 0.02
+
+[locale.es]
+name = "Título serif"
+words = "El alba"
+family = "DM Serif Display"
+weight = 400
+size = 0.09
+tracking = 0.006
+
+[style]
+shadow = false
+
+[style.finish]
+shadows = [{ color = "#00000080", angle = 90, distance = 0.04, blur = 0.2, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

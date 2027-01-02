@@ -1,0 +1,49 @@
+# 银色金属
+category = "Gradient"
+order = 350
+
+[locale.zh-CN]
+name = "银色金属"
+words = "钢铁之心"
+font = "sans-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "銀色金屬"
+words = "鋼鐵之心"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Chrome"
+words = "Iron Heart"
+family = "Montserrat"
+weight = 900
+size = 0.088
+
+[locale.ja]
+name = "クローム"
+words = "鋼の心"
+font = "sans-heavy"
+size = 0.09
+
+[locale.es]
+name = "Cromado"
+words = "De acero"
+family = "Montserrat"
+weight = 900
+size = 0.09
+
+[style]
+shadow = false
+
+[style.finish]
+blend = { colors = ["#ffffff", "#aab4c2", "#3e4856", "#e6ecf3"], at = [0.08, 0.48, 0.52, 0.92], angle = 90, whole = false }
+outlines = [{ color = "#151a21", width = 0.03 }]
+shadows = [{ color = "#000000b3", angle = 90, distance = 0.06, blur = 0.12, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

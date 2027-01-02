@@ -1,0 +1,49 @@
+# 金色立体
+category = "Solid"
+order = 380
+
+[locale.zh-CN]
+name = "金色立体"
+words = "冠军诞生"
+font = "sans-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "金色立體"
+words = "冠軍誕生"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Gold Block"
+words = "Champion"
+family = "Montserrat"
+weight = 900
+size = 0.088
+
+[locale.ja]
+name = "金の立体"
+words = "優勝決定"
+font = "sans-heavy"
+size = 0.09
+
+[locale.es]
+name = "Bloque dorado"
+words = "Campeón"
+family = "Montserrat"
+weight = 900
+size = 0.09
+
+[style]
+shadow = false
+
+[style.finish]
+blend = { colors = ["#fff2b8", "#f0b429"], at = [0.1, 0.9], angle = 90, whole = false }
+depth = { color = "#7a4a06", angle = 75, distance = 0.13 }
+shadows = [{ color = "#00000099", angle = 90, distance = 0.2, blur = 0.15, spread = 0.0 }]
+
+[motion]
+enter = "zoom-out"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

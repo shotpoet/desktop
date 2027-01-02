@@ -1,0 +1,33 @@
+format = 2
+
+[effect]
+id = "shotpoet.ink-bloom"
+name = "Ink Bloom"
+kind = "transition"
+category = "Mask"
+order = 110
+
+[[param]]
+key = "strength"
+label = "Strength"
+default = 80
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[[param]]
+key = "softness"
+label = "Softness"
+default = 20
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.48

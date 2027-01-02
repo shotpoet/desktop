@@ -45,7 +45,8 @@
     "reqwest": "HTTP client",
     "rustls": "Encrypted connections",
     "quickjs": "Script runtime for coded videos",
-    "serif": "Serif font for headings",
+    "serif": "Font for interface titles and text styles",
+    "titleFonts": "Font for text styles",
     "recordings": "Narration samples",
     "photo": "Photo used in effect thumbnails"
   }

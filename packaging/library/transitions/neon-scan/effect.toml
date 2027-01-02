@@ -1,0 +1,31 @@
+format = 2
+
+[effect]
+id = "shotpoet.neon-scan"
+name = "Neon Scan"
+kind = "transition"
+category = "Light"
+order = 300
+
+[[param]]
+key = "colour"
+label = "Colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 4281063167
+
+[[param]]
+key = "tint"
+label = "Tint"
+type = "color"
+min = 0
+max = 4294967295
+default = 434372607
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.5

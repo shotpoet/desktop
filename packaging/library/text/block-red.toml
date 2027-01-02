@@ -1,0 +1,49 @@
+# 红色立体
+category = "Solid"
+order = 370
+
+[locale.zh-CN]
+name = "红色立体"
+words = "限时挑战"
+font = "butter"
+size = 0.09
+
+[locale.zh-TW]
+name = "紅色立體"
+words = "限時挑戰"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Red Block"
+words = "Challenge"
+family = "Anton"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "赤い立体"
+words = "限定挑戦"
+font = "thorn"
+size = 0.09
+
+[locale.es]
+name = "Bloque rojo"
+words = "El reto"
+family = "Anton"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+color = "#ff4438"
+
+[style.finish]
+depth = { color = "#7c0f12", angle = 60, distance = 0.12 }
+outlines = [{ color = "#ffffff", width = 0.03 }]
+
+[motion]
+enter = "drop"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

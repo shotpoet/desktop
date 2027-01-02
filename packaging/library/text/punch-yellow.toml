@@ -1,0 +1,49 @@
+# 爆笑黄字
+category = "Variety"
+order = 180
+
+[locale.zh-CN]
+name = "爆笑黄字"
+words = "笑不活了"
+font = "happy"
+size = 0.09
+
+[locale.zh-TW]
+name = "爆笑黃字"
+words = "笑到不行"
+font = "child"
+size = 0.09
+
+[locale.en]
+name = "Punchline Yellow"
+words = "LOL!"
+family = "Bangers"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "爆笑イエロー"
+words = "大爆笑！"
+font = "child"
+size = 0.09
+
+[locale.es]
+name = "Amarillo cómico"
+words = "¡Qué risa!"
+family = "Bangers"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+color = "#ffe12b"
+
+[style.finish]
+outlines = [{ color = "#1b1200", width = 0.06 }, { color = "#ffffff", width = 0.05 }]
+shadows = [{ color = "#00000099", angle = 90, distance = 0.1, blur = 0.05, spread = 0.0 }]
+
+[motion]
+enter = "pop"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

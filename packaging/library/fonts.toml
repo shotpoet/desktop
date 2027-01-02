@@ -1,0 +1,228 @@
+# 在线字体登记表：原文件的来源与校验值，以及裁剪后的名称
+# license 为 ofl 的字体裁剪并改名后发布，为 free 的字体保持原文件，publish 为 false 时不进入发布目录
+
+[sans-heavy]
+family = "ShotPoet Sans Heavy"
+family_zh = "ShotPoet 黑体 特粗"
+original = "思源黑体 Heavy"
+file = "SourceHanSansCN-Heavy.otf"
+url = "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Heavy.otf"
+sha256 = "88c749b0a54a0800124ded6544e399302ed224aa49992ea364b88769f825c54c"
+weight = 900
+license = "ofl"
+
+[sans-bold]
+family = "ShotPoet Sans Bold"
+family_zh = "ShotPoet 黑体 粗"
+original = "思源黑体 Bold"
+file = "SourceHanSansCN-Bold.otf"
+url = "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Bold.otf"
+sha256 = "62383707c086a32f3afd5e293f34c7eff64c7fea31f579fdc6cbe34d920519a6"
+weight = 700
+license = "ofl"
+
+[serif-heavy]
+family = "ShotPoet Serif Heavy"
+family_zh = "ShotPoet 宋体 特粗"
+original = "思源宋体 Heavy"
+file = "SourceHanSerifCN-Heavy.otf"
+url = "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/SubsetOTF/CN/SourceHanSerifCN-Heavy.otf"
+sha256 = "053e911fdb1a55d4d8512a1f11203f1fb9a7291e34bc260474b8c80358c69fa6"
+weight = 900
+license = "ofl"
+
+[serif-semibold]
+family = "ShotPoet Serif SemiBold"
+family_zh = "ShotPoet 宋体 半粗"
+original = "思源宋体 SemiBold"
+file = "SourceHanSerifCN-SemiBold.otf"
+url = "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/release/SubsetOTF/CN/SourceHanSerifCN-SemiBold.otf"
+sha256 = "50d3f12201ce2dd840650b6bfa47ebb8572ecf767eec0e5ccb20a247b5bfa805"
+weight = 600
+license = "ofl"
+
+[happy]
+family = "ShotPoet Happy"
+family_zh = "ShotPoet 快乐体"
+original = "站酷快乐体"
+file = "ZCOOLKuaiLe-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/main/ofl/zcoolkuaile/ZCOOLKuaiLe-Regular.ttf"
+sha256 = "812a6fc1fe54b6d73a419245c32dfeba8aa33104d5be90d1cf6af082007cb71d"
+weight = 400
+license = "ofl"
+
+[butter]
+family = "ShotPoet Butter"
+family_zh = "ShotPoet 黄油体"
+original = "站酷庆科黄油体"
+file = "ZCOOLQingKeHuangYou-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/main/ofl/zcoolqingkehuangyou/ZCOOLQingKeHuangYou-Regular.ttf"
+sha256 = "54f0c0df4308cd74cd0f2fd3494ae054dbc4a1fd6fa7d71f4807eb4cdd8b4136"
+weight = 400
+license = "ofl"
+
+[slant]
+family = "ShotPoet Slant"
+family_zh = "ShotPoet 斜体标题"
+original = "得意黑"
+file = "SmileySans-Oblique.ttf"
+url = "https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip"
+member = "SmileySans-Oblique.ttf"
+sha256 = "b447d7e781f08bc95c4c9f23ba71ed2b8ebb639aa7184485c71c4ca5afcd25c4"
+weight = 400
+license = "ofl"
+
+[kai]
+family = "ShotPoet Kai"
+family_zh = "ShotPoet 楷体"
+original = "霞鹜文楷 Medium"
+file = "LXGWWenKai-Medium.ttf"
+url = "https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/LXGWWenKai-Medium.ttf"
+sha256 = "f4b8a34d1f838fe411540cb7c97b1c384ac9738a876c4104500bc42508b2312a"
+weight = 500
+license = "ofl"
+
+[brush]
+family = "ShotPoet Brush"
+family_zh = "ShotPoet 毛笔楷书"
+original = "马善政毛笔楷书"
+file = "MaShanZheng-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/main/ofl/mashanzheng/MaShanZheng-Regular.ttf"
+sha256 = "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb"
+weight = 400
+license = "ofl"
+
+[running]
+family = "ShotPoet Running"
+family_zh = "ShotPoet 行书"
+original = "钟齐志莽行书"
+file = "ZhiMangXing-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/main/ofl/zhimangxing/ZhiMangXing-Regular.ttf"
+sha256 = "644e0cae9b40f0b10ab729a01bd32032e3973bac22be3dccae01bf6ae7fde969"
+weight = 400
+license = "ofl"
+
+[diary]
+family = "ShotPoet Diary"
+family_zh = "ShotPoet 手写体"
+original = "龙藏体"
+file = "LongCang-Regular.ttf"
+url = "https://raw.githubusercontent.com/google/fonts/main/ofl/longcang/LongCang-Regular.ttf"
+sha256 = "e5bf2c3f24ef2327c6f136d8f73e2f9dfdf44896fdbeb35a9515f44777bb91bc"
+weight = 400
+license = "ofl"
+
+[clip]
+family = "ShotPoet Clip"
+family_zh = "ShotPoet 短视频标题"
+original = "抖音美好体"
+file = "DouyinSansBold.ttf"
+url = "https://raw.githubusercontent.com/bytedance/fonts/HEAD/DouyinSans/DouyinSansBold.ttf"
+sha256 = "fbecfacdfac33982774e301073a8d357a09c698cd3134bb6ddec0f5bfc268fa1"
+weight = 700
+license = "ofl"
+drop = ["GSUB"]
+
+[thorn]
+family = "ShotPoet Thorn"
+family_zh = "ShotPoet 热血体"
+original = "铁蒺藜体"
+file = "TiejiliSC-Regular.otf"
+url = "https://github.com/Buernia/Tiejili/releases/download/1.100/Tiejili.zip"
+member = "TiejiliSC-Regular.otf"
+sha256 = "3b2dcc7ddce910b0300e3ec08d0013911656ce187f980d3d2fa79bae546cd8e7"
+weight = 400
+license = "ofl"
+
+[child]
+family = "ShotPoet Child"
+family_zh = "ShotPoet 童趣体"
+original = "童趣体"
+file = "ChildFunSans.ttf"
+url = "https://github.com/Des-Magmeta/ChildFunSans/releases/download/v1.401/ChildFunSans.ttf"
+sha256 = "9f32908c34d0edc979de5aa5a8adae640a782ff54f824535caf5b8c68bc09596"
+weight = 400
+license = "ofl"
+
+[marker]
+family = "ShotPoet Marker"
+family_zh = "ShotPoet 马克笔"
+original = "霞鹜漫黑"
+file = "LXGWMarkerGothic-Regular.ttf"
+url = "https://github.com/lxgw/LxgwMarkerGothic/releases/download/v1.016/LxgwMarkerGothic-v1.016.zip"
+member = "LxgwMarkerGothic-v1.016/fonts/ttf/LXGWMarkerGothic-Regular.ttf"
+sha256 = "02e65ebaa3d860df8b93b743539526d100fdab12f98f80734442b2f7f7d26c9f"
+weight = 400
+license = "ofl"
+
+[fangsong]
+family = "ShotPoet Fangsong"
+family_zh = "ShotPoet 仿宋"
+original = "朱雀仿宋"
+file = "ZhuqueFangsong-Regular.ttf"
+url = "https://github.com/TrionesType/zhuque/releases/download/v0.212/ZhuqueFangsong-v0.212.zip"
+member = "ZhuqueFangsong-Regular.ttf"
+sha256 = "558c62730844fe54ba220146ed62f859d4e2880188d92d985f8921c6e3743bc4"
+weight = 400
+license = "ofl"
+
+[woodblock]
+family = "ShotPoet Woodblock"
+family_zh = "ShotPoet 刻本宋体"
+original = "香萃刻宋"
+file = "XiangcuiKesong.ttf"
+url = "https://raw.githubusercontent.com/Miiiller/Xiangcui-Kesong/HEAD/%E9%A6%99%E8%90%83%E5%88%BB%E5%AE%8B%EF%BC%88%E7%9B%AE%E5%89%8D%E6%9C%80%E6%96%B0%E7%89%88%EF%BC%89.ttf"
+sha256 = "96fcfb3fe5d0c5011f014ba3fda4e6111ebd7391aadf14fa26db275569330d45"
+weight = 400
+license = "ofl"
+
+[talisman]
+family = "ShotPoet Talisman"
+family_zh = "ShotPoet 符体"
+original = "道源符体"
+file = "DaoistSigiSource-Regular.ttf"
+url = "https://github.com/Losketch/daoist-sigi-source/releases/download/V1.000/DaoistSigiSource-Regular.ttf"
+sha256 = "04b58723dca847197c9876d45a8ea4f9a73bb5a29802bfb47e6b0e7eb1b3a014"
+weight = 400
+license = "ofl"
+
+[round]
+family = "ShotPoet Round"
+family_zh = "ShotPoet 圆体"
+original = "975 圆体"
+file = "LXGW975YuanSC-700W.ttf"
+url = "https://github.com/lxgw/975Yuan/releases/download/26.07.26/LXGW975YuanSC-700W.ttf"
+sha256 = "f392de4cba941f3c44c7770cfed7ac3c658b46b7e3a4b2546fe155010109d403"
+weight = 700
+license = "ofl"
+
+[note]
+family = "ShotPoet Note"
+family_zh = "ShotPoet 便签体"
+original = "小赖字体"
+file = "Xiaolai-Regular.ttf"
+url = "https://github.com/lxgw/kose-font/releases/download/v3.126/Xiaolai-Regular.ttf"
+sha256 = "e2f68daf0e72777a8cf58bc83de1b98634b251e537ddbfca24b0ae50d1802da2"
+weight = 400
+license = "ofl"
+
+[pixel]
+family = "ShotPoet Pixel"
+family_zh = "ShotPoet 像素体"
+original = "缝合像素 12px"
+file = "fusion-pixel-12px-proportional-zh_hans.otf"
+url = "https://github.com/TakWolf/fusion-pixel-font/releases/download/2026.11.10/fusion-pixel-font-12px-proportional-otf-v2026.11.10.zip"
+member = "fusion-pixel-12px-proportional-zh_hans.otf"
+sha256 = "61238f5225e9625110e253ec901133d48b945ff30529b4af98b2f0e320ede4fe"
+weight = 400
+license = "ofl"
+
+[pangmen]
+family = "PangMenZhengDao"
+family_zh = "庞门正道标题体"
+original = "庞门正道标题体"
+file = "PangMenZhengDaoBiaoTiTi-1.ttf"
+sha256 = "4b96b79dc7fb8364d3559ffa0bd1ded94dc05458a5a0960452123103350c9097"
+weight = 400
+license = "free"
+publish = false

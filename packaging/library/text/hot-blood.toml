@@ -1,0 +1,49 @@
+# 热血
+category = "Variety"
+order = 250
+
+[locale.zh-CN]
+name = "热血"
+words = "燃起来了"
+font = "thorn"
+size = 0.117
+
+[locale.zh-TW]
+name = "熱血"
+words = "燃起來了"
+font = "sans-heavy"
+size = 0.117
+
+[locale.en]
+name = "Hot-Blooded"
+words = "Fired Up!"
+family = "Frijole"
+weight = 400
+size = 0.074
+
+[locale.ja]
+name = "熱血"
+words = "燃えてきた！"
+font = "thorn"
+size = 0.079
+
+[locale.es]
+name = "A tope"
+words = "¡A tope!"
+family = "Frijole"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+
+[style.finish]
+blend = { colors = ["#fff15a", "#ff8a00", "#e3170a"], at = [0.1, 0.5, 0.95], angle = 90, whole = false }
+outlines = [{ color = "#1c0300", width = 0.05 }, { color = "#ffffff", width = 0.03 }]
+shadows = [{ color = "#000000b3", angle = 90, distance = 0.09, blur = 0.05, spread = 0.0 }]
+
+[motion]
+enter = "zoom-out"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

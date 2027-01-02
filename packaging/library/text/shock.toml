@@ -1,0 +1,49 @@
+# 震惊
+category = "Variety"
+order = 200
+
+[locale.zh-CN]
+name = "震惊"
+words = "什么?!"
+font = "butter"
+size = 0.13
+
+[locale.zh-TW]
+name = "震驚"
+words = "什麼?!"
+font = "sans-heavy"
+size = 0.13
+
+[locale.en]
+name = "Shock"
+words = "What?!"
+family = "Anton"
+weight = 400
+size = 0.13
+
+[locale.ja]
+name = "衝撃"
+words = "えっ?!"
+font = "thorn"
+size = 0.13
+
+[locale.es]
+name = "Impacto"
+words = "¡¿Qué?!"
+family = "Anton"
+weight = 400
+size = 0.13
+
+[style]
+shadow = false
+
+[style.finish]
+blend = { colors = ["#fff04a", "#ff3b1f"], at = [0.15, 0.85], angle = 90, whole = false }
+outlines = [{ color = "#ffffff", width = 0.05 }, { color = "#7a0000", width = 0.05 }]
+shadows = [{ color = "#000000a6", angle = 90, distance = 0.1, blur = 0.04, spread = 0.0 }]
+
+[motion]
+enter = "squash"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

@@ -3,8 +3,8 @@
 use std::path::Path;
 
 pub use concat::embedded::{
-    Action, Button, Color, Cursor, Editor, Event, Frame, HostBar, HostColors, InputMethod, Key, Point, WindowButtons, Words, set_words,
-    worker,
+    Action, Button, Color, Cursor, Editor, Event, Frame, HostBar, HostColors, InputMethod, Key, Point, WindowButtons, Words, set_library,
+    set_words, worker,
 };
 
 pub use concat_host::projects::{folder_name as file_name, rename as rename_project};

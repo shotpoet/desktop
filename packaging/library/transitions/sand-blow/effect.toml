@@ -1,0 +1,25 @@
+format = 2
+
+[effect]
+id = "shotpoet.sand-blow"
+name = "Sand Blow"
+kind = "transition"
+category = "Mask"
+order = 160
+
+[[param]]
+key = "direction"
+label = "Direction"
+type = "enum"
+values = [0, 1]
+labels = ["Right", "Left"]
+default = 0
+min = 0
+max = 1
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.5

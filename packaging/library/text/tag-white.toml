@@ -1,0 +1,49 @@
+# 白色标签
+category = "Plate"
+order = 440
+
+[locale.zh-CN]
+name = "白色标签"
+words = "好物清单"
+font = "sans-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "白色標籤"
+words = "好物清單"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "White Tag"
+words = "Top Picks"
+family = "Montserrat"
+weight = 900
+size = 0.081
+
+[locale.ja]
+name = "白いタグ"
+words = "おすすめ品"
+font = "sans-heavy"
+size = 0.085
+
+[locale.es]
+name = "Etiqueta blanca"
+words = "Favoritos"
+family = "Montserrat"
+weight = 900
+size = 0.084
+
+[style]
+shadow = false
+color = "#18181b"
+background = "#ffffff"
+backgroundPaddingX = 0.032
+backgroundPaddingY = 0.016
+backgroundRadius = 0.03
+
+[motion]
+enter = "pop"
+enterSeconds = 0.4
+exit = "pop"
+exitSeconds = 0.3

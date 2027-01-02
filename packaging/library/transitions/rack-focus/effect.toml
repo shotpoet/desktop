@@ -1,0 +1,24 @@
+format = 2
+
+[effect]
+id = "shotpoet.rack-focus"
+name = "Rack Focus"
+kind = "transition"
+category = "Zoom"
+order = 340
+
+[[param]]
+key = "size"
+label = "Size"
+default = 50
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.44

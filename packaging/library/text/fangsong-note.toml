@@ -1,0 +1,49 @@
+# 仿宋旁注
+category = "Drama"
+order = 160
+offsetY = 0.32
+
+[locale.zh-CN]
+name = "仿宋旁注"
+words = "那年的信没有寄出"
+font = "fangsong"
+size = 0.055
+
+[locale.zh-TW]
+name = "仿宋旁註"
+words = "那年的信沒有寄出"
+font = "fangsong"
+size = 0.055
+
+[locale.en]
+name = "Fangsong Note"
+words = "The unsent letter"
+family = "DM Serif Display"
+weight = 400
+size = 0.055
+
+[locale.ja]
+name = "仿宋の添え書き"
+words = "出せなかった手紙"
+font = "fangsong"
+size = 0.055
+
+[locale.es]
+name = "Nota clásica"
+words = "La carta sin enviar"
+family = "DM Serif Display"
+weight = 400
+size = 0.055
+
+[style]
+shadow = false
+color = "#f6f1e4"
+
+[style.finish]
+shadows = [{ color = "#000000cc", angle = 90, distance = 0.03, blur = 0.2, spread = 0.0 }, { color = "#00000080", angle = 90, distance = 0, blur = 0.5, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

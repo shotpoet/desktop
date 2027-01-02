@@ -1,0 +1,48 @@
+# 霓虹蓝
+category = "Glow"
+order = 290
+
+[locale.zh-CN]
+name = "霓虹蓝"
+words = "深海频率"
+font = "sans-bold"
+size = 0.09
+
+[locale.zh-TW]
+name = "霓虹藍"
+words = "深海頻率"
+font = "sans-bold"
+size = 0.09
+
+[locale.en]
+name = "Neon Blue"
+words = "Deep Signal"
+family = "Montserrat"
+weight = 700
+size = 0.077
+
+[locale.ja]
+name = "ネオンブルー"
+words = "深海の音"
+font = "sans-bold"
+size = 0.09
+
+[locale.es]
+name = "Neón azul"
+words = "Señal profunda"
+family = "Montserrat"
+weight = 700
+size = 0.061
+
+[style]
+shadow = false
+color = "#e4fbff"
+
+[style.finish]
+shadows = [{ color = "#1fa8ff8c", angle = 90, distance = 0.0, blur = 0.9, spread = 0.08 }, { color = "#1fa8ffe6", angle = 90, distance = 0.0, blur = 0.25, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

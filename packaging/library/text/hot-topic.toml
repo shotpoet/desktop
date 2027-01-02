@@ -1,0 +1,49 @@
+# 热门话题
+category = "Plate"
+order = 470
+
+[locale.zh-CN]
+name = "热门话题"
+words = "#热门话题"
+font = "clip"
+size = 0.06
+
+[locale.zh-TW]
+name = "熱門話題"
+words = "#熱門話題"
+font = "sans-heavy"
+size = 0.06
+
+[locale.en]
+name = "Hot Topic"
+words = "#Trending"
+family = "Archivo Black"
+weight = 400
+size = 0.06
+
+[locale.ja]
+name = "話題"
+words = "#話題"
+font = "sans-heavy"
+size = 0.06
+
+[locale.es]
+name = "Tendencia"
+words = "#Tendencia"
+family = "Archivo Black"
+weight = 400
+size = 0.06
+
+[style]
+shadow = false
+color = "#ffffff"
+background = "#ff3b5c"
+backgroundPaddingX = 0.028
+backgroundPaddingY = 0.014
+backgroundRadius = 0.05
+
+[motion]
+enter = "slide-right"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

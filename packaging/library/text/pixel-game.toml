@@ -1,0 +1,49 @@
+# 像素游戏
+category = "Variety"
+order = 270
+
+[locale.zh-CN]
+name = "像素游戏"
+words = "游戏开始"
+font = "pixel"
+size = 0.1
+
+[locale.zh-TW]
+name = "像素遊戲"
+words = "遊戲開始"
+font = "pixel"
+size = 0.1
+
+[locale.en]
+name = "Pixel Game"
+words = "Game Start"
+family = "Pixelify Sans"
+weight = 700
+size = 0.079
+
+[locale.ja]
+name = "ドット絵ゲーム"
+words = "ゲーム開始"
+font = "pixel"
+size = 0.095
+
+[locale.es]
+name = "Juego de píxeles"
+words = "¡A jugar!"
+family = "Pixelify Sans"
+weight = 700
+size = 0.1
+
+[style]
+shadow = false
+color = "#f8f8e8"
+
+[style.finish]
+outlines = [{ color = "#1b1464", width = 0.06 }]
+shadows = [{ color = "#ff3e6c", angle = 45, distance = 0.09, blur = 0, spread = 0.05 }]
+
+[motion]
+enter = "pop"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

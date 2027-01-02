@@ -1,0 +1,47 @@
+# 厚重标题
+category = "Basic"
+order = 50
+
+[locale.zh-CN]
+name = "厚重标题"
+words = "强势来袭"
+font = "pangmen"
+size = 0.11
+
+[locale.zh-TW]
+name = "厚重標題"
+words = "強勢來襲"
+font = "sans-heavy"
+size = 0.11
+
+[locale.en]
+name = "Heavy Title"
+words = "Full Force"
+family = "Black Ops One"
+weight = 400
+size = 0.089
+
+[locale.ja]
+name = "重厚タイトル"
+words = "いざ出陣"
+font = "sans-heavy"
+size = 0.11
+
+[locale.es]
+name = "Título robusto"
+words = "A toda fuerza"
+family = "Black Ops One"
+weight = 400
+size = 0.067
+
+[style]
+shadow = false
+
+[style.finish]
+shadows = [{ color = "#000000b3", angle = 90, distance = 0.05, blur = 0.12, spread = 0.0 }]
+
+[motion]
+enter = "drop"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

@@ -1,0 +1,48 @@
+# 暖灯
+category = "Glow"
+order = 310
+
+[locale.zh-CN]
+name = "暖灯"
+words = "等你回家"
+font = "serif-semibold"
+size = 0.09
+
+[locale.zh-TW]
+name = "暖燈"
+words = "等你回家"
+font = "serif-semibold"
+size = 0.09
+
+[locale.en]
+name = "Warm Lamp"
+words = "Come Home"
+family = "DM Serif Display"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "温かな灯り"
+words = "おかえり"
+font = "serif-semibold"
+size = 0.09
+
+[locale.es]
+name = "Luz cálida"
+words = "Vuelve a casa"
+family = "DM Serif Display"
+weight = 400
+size = 0.084
+
+[style]
+shadow = false
+color = "#fff3dd"
+
+[style.finish]
+shadows = [{ color = "#ff9a1f8c", angle = 90, distance = 0.0, blur = 1.1, spread = 0.08 }, { color = "#ff9a1fe6", angle = 90, distance = 0.0, blur = 0.32, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

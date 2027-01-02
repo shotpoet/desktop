@@ -45,7 +45,8 @@
     "reqwest": "Cliente HTTP",
     "rustls": "Conexiones cifradas",
     "quickjs": "Ejecución de scripts para vídeos con código",
-    "serif": "Fuente serif para los títulos",
+    "serif": "Fuente de los títulos de la interfaz y de los estilos de texto",
+    "titleFonts": "Fuente de los estilos de texto",
     "recordings": "Muestras de narración",
     "photo": "Foto de las miniaturas de efectos"
   }

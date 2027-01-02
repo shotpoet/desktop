@@ -1,0 +1,49 @@
+# 马克笔字
+category = "Handwriting"
+order = 510
+
+[locale.zh-CN]
+name = "马克笔字"
+words = "划重点"
+font = "marker"
+size = 0.1
+
+[locale.zh-TW]
+name = "麥克筆字"
+words = "畫重點"
+font = "marker"
+size = 0.1
+
+[locale.en]
+name = "Marker Pen"
+words = "Key Point"
+family = "Permanent Marker"
+weight = 400
+size = 0.1
+
+[locale.ja]
+name = "マーカー文字"
+words = "ここが大事"
+font = "marker"
+size = 0.1
+
+[locale.es]
+name = "Rotulador"
+words = "Lo clave"
+family = "Permanent Marker"
+weight = 400
+size = 0.1
+
+[style]
+shadow = false
+color = "#ff4b3e"
+
+[style.finish]
+outlines = [{ color = "#ffffff", width = 0.08 }]
+shadows = [{ color = "#00000066", angle = 90, distance = 0.04, blur = 0.08, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

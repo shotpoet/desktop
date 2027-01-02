@@ -1,0 +1,48 @@
+# 手写日记
+category = "Handwriting"
+order = 490
+
+[locale.zh-CN]
+name = "手写日记"
+words = "今天的风很温柔"
+font = "diary"
+size = 0.065
+
+[locale.zh-TW]
+name = "手寫日記"
+words = "今天的風很溫柔"
+font = "note"
+size = 0.065
+
+[locale.en]
+name = "Diary"
+words = "A gentle breeze"
+family = "Shadows Into Light Two"
+weight = 400
+size = 0.065
+
+[locale.ja]
+name = "手書き日記"
+words = "今日の風はやさしい"
+font = "note"
+size = 0.054
+
+[locale.es]
+name = "Diario"
+words = "Brisa suave"
+family = "Shadows Into Light Two"
+weight = 400
+size = 0.065
+
+[style]
+shadow = false
+color = "#fffdf6"
+
+[style.finish]
+shadows = [{ color = "#00000099", angle = 90, distance = 0.04, blur = 0.2, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

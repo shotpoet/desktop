@@ -1,0 +1,48 @@
+# 圆润标题
+category = "Basic"
+order = 70
+
+[locale.zh-CN]
+name = "圆润标题"
+words = "慢慢生活"
+font = "round"
+size = 0.09
+
+[locale.zh-TW]
+name = "圓潤標題"
+words = "慢慢生活"
+font = "round"
+size = 0.09
+
+[locale.en]
+name = "Soft Round"
+words = "Slow Living"
+family = "Secular One"
+weight = 400
+size = 0.087
+
+[locale.ja]
+name = "丸文字タイトル"
+words = "ゆっくり暮らす"
+font = "round"
+size = 0.069
+
+[locale.es]
+name = "Redondo suave"
+words = "Vida lenta"
+family = "Secular One"
+weight = 400
+size = 0.09
+
+[style]
+shadow = false
+color = "#fffaf0"
+
+[style.finish]
+shadows = [{ color = "#7a4a2a99", angle = 90, distance = 0.05, blur = 0.16, spread = 0.0 }]
+
+[motion]
+enter = "rise"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

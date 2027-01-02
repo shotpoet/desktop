@@ -1,0 +1,47 @@
+# 悬念
+category = "Drama"
+order = 130
+
+[locale.zh-CN]
+name = "悬念"
+words = "他到底是谁？"
+font = "slant"
+size = 0.098
+
+[locale.zh-TW]
+name = "懸念"
+words = "他到底是誰？"
+font = "sans-heavy"
+size = 0.079
+
+[locale.en]
+name = "Cliffhanger"
+words = "Who is he?"
+font = "slant"
+size = 0.12
+
+[locale.ja]
+name = "クリフハンガー"
+words = "彼は誰だ？"
+font = "sans-heavy"
+size = 0.094
+
+[locale.es]
+name = "Suspenso"
+words = "¿Quién es?"
+font = "slant"
+size = 0.12
+
+[style]
+shadow = false
+color = "#ff2d2d"
+
+[style.finish]
+outlines = [{ color = "#1a0000", width = 0.05 }, { color = "#ffffff", width = 0.03 }]
+shadows = [{ color = "#000000cc", angle = 90, distance = 0.08, blur = 0.1, spread = 0.0 }]
+
+[motion]
+enter = "zoom-out"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

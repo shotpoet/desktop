@@ -1,0 +1,49 @@
+# 鎏金
+category = "Gradient"
+order = 340
+
+[locale.zh-CN]
+name = "鎏金"
+words = "盛世长歌"
+font = "serif-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "鎏金"
+words = "盛世長歌"
+font = "serif-heavy"
+size = 0.09
+
+[locale.en]
+name = "Gilded"
+words = "Golden Age"
+family = "Abril Fatface"
+weight = 400
+size = 0.09
+
+[locale.ja]
+name = "金箔"
+words = "黄金の時代"
+font = "serif-heavy"
+size = 0.09
+
+[locale.es]
+name = "Dorado"
+words = "Edad de oro"
+family = "Abril Fatface"
+weight = 400
+size = 0.089
+
+[style]
+shadow = false
+
+[style.finish]
+blend = { colors = ["#fff6cf", "#e7b751", "#8e5a13", "#f7d98a"], at = [0.1, 0.48, 0.52, 0.9], angle = 90, whole = false }
+outlines = [{ color = "#3b2205", width = 0.025 }]
+shadows = [{ color = "#000000b3", angle = 90, distance = 0.06, blur = 0.14, spread = 0.0 }]
+
+[motion]
+enter = "zoom-in"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

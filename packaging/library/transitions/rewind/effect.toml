@@ -1,0 +1,33 @@
+format = 2
+
+[effect]
+id = "shotpoet.rewind"
+name = "Rewind"
+kind = "transition"
+category = "Story"
+order = 200
+
+[[param]]
+key = "speed"
+label = "Speed"
+default = 50
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[[param]]
+key = "noise"
+label = "Noise"
+default = 50
+min = 0
+max = 100
+step = 1
+unit = "%"
+
+[transition]
+fallback = "cross-fade"
+entry = "effect.wgsl"
+
+[card]
+progress = 0.5

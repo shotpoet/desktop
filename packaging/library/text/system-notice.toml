@@ -1,0 +1,54 @@
+# 系统提示
+category = "Drama"
+order = 150
+offsetY = -0.28
+
+[locale.zh-CN]
+name = "系统提示"
+words = "叮！隐藏任务已开启"
+font = "sans-bold"
+size = 0.046
+
+[locale.zh-TW]
+name = "系統提示"
+words = "叮！隱藏任務已開啟"
+font = "sans-bold"
+size = 0.046
+
+[locale.en]
+name = "System Notice"
+words = "New quest"
+family = "Montserrat"
+weight = 700
+size = 0.05
+
+[locale.ja]
+name = "システム通知"
+words = "隠し任務を発見"
+font = "sans-bold"
+size = 0.05
+
+[locale.es]
+name = "Aviso del sistema"
+words = "Nueva misión"
+family = "Montserrat"
+weight = 700
+size = 0.05
+
+[style]
+shadow = false
+color = "#bff4ff"
+background = "#06243acc"
+backgroundPaddingX = 0.035
+backgroundPaddingY = 0.02
+backgroundRadius = 0.006
+
+[style.finish]
+plate = { edge = "#3fd4ff", edgeWidth = 0.05 }
+shadows = [{ color = "#25b9ff8c", angle = 90, distance = 0.0, blur = 0.6, spread = 0.08 }, { color = "#25b9ffe6", angle = 90, distance = 0.0, blur = 0.15, spread = 0.0 }]
+
+[motion]
+enter = "pop"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

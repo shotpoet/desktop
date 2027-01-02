@@ -23,6 +23,9 @@ use gpui_kit::*;
 use shotpoet_engine::studio::{self, Editor, Event};
 use shotpoet_exporter::CancellationToken;
 
+/// 在线素材目录的根公钥，私钥由发布素材的人员保管
+const LIBRARY_ROOT: &str = "ENKw2NMjqtUdHRMj0inLLrTcEpKZW0deNRdRr7AQyiw=";
+
 fn spinner(p: crate::theme::Palette) -> impl IntoElement {
     gpui_kit::component::spinner::Spinner::new()
         .icon(gpui_kit::component::Icon::default().path("icons/progress-ring.svg"))
@@ -270,6 +273,9 @@ impl Studio {
             current.clone()
         } else {
             studio::set_words(chrome::word);
+            let mut library = shotpoet_core::config::site();
+            library.set_path("/studio-library");
+            studio::set_library(library.as_str(), LIBRARY_ROOT);
             let root = shotpoet_core::paths::data_dir().join("studio");
             let created = Rc::new(studio::start(&root)?);
             cx.global_mut::<Workspace>().editor = Some(created.clone());

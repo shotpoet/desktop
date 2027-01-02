@@ -1,0 +1,53 @@
+# 月光
+category = "Glow"
+order = 320
+
+[locale.zh-CN]
+name = "月光"
+words = "白月光"
+font = "serif-heavy"
+size = 0.09
+tracking = 0.02
+
+[locale.zh-TW]
+name = "月光"
+words = "白月光"
+font = "serif-heavy"
+size = 0.09
+tracking = 0.02
+
+[locale.en]
+name = "Moonlight"
+words = "Moonlight"
+family = "Abril Fatface"
+weight = 400
+size = 0.09
+tracking = 0.006
+
+[locale.ja]
+name = "月光"
+words = "白い月"
+font = "serif-heavy"
+size = 0.09
+tracking = 0.02
+
+[locale.es]
+name = "Luz de luna"
+words = "Luz de luna"
+family = "Abril Fatface"
+weight = 400
+size = 0.081
+tracking = 0.006
+
+[style]
+shadow = false
+color = "#f7fbff"
+
+[style.finish]
+shadows = [{ color = "#b9cdfd8c", angle = 90, distance = 0.0, blur = 1.3, spread = 0.08 }, { color = "#b9cdfde6", angle = 90, distance = 0.0, blur = 0.35, spread = 0.0 }]
+
+[motion]
+enter = "rise"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

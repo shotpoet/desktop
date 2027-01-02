@@ -1,0 +1,48 @@
+# 毛笔
+category = "Handwriting"
+order = 480
+
+[locale.zh-CN]
+name = "毛笔"
+words = "江湖路远"
+font = "brush"
+size = 0.12
+
+[locale.zh-TW]
+name = "毛筆"
+words = "江湖路遠"
+font = "woodblock"
+size = 0.12
+
+[locale.en]
+name = "Brush"
+words = "The Long Road"
+family = "Permanent Marker"
+weight = 400
+size = 0.067
+
+[locale.ja]
+name = "毛筆"
+words = "旅は長く"
+font = "woodblock"
+size = 0.12
+
+[locale.es]
+name = "Pincel"
+words = "El camino"
+family = "Permanent Marker"
+weight = 400
+size = 0.098
+
+[style]
+shadow = false
+color = "#fdf7ea"
+
+[style.finish]
+shadows = [{ color = "#000000b3", angle = 90, distance = 0.04, blur = 0.2, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

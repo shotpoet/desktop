@@ -1,0 +1,53 @@
+# 行书落款
+category = "Handwriting"
+order = 500
+
+[locale.zh-CN]
+name = "行书落款"
+words = "全剧终"
+font = "running"
+size = 0.055
+tracking = 0.01
+
+[locale.zh-TW]
+name = "行書落款"
+words = "全劇終"
+font = "kai"
+size = 0.055
+tracking = 0.01
+
+[locale.en]
+name = "Cursive Sign-off"
+words = "The End"
+family = "Pacifico"
+weight = 400
+size = 0.055
+tracking = 0.003
+
+[locale.ja]
+name = "行書の結び"
+words = "おわり"
+font = "kai"
+size = 0.055
+tracking = 0.01
+
+[locale.es]
+name = "Cierre manuscrito"
+words = "Fin"
+family = "Pacifico"
+weight = 400
+size = 0.055
+tracking = 0.003
+
+[style]
+shadow = false
+color = "#f3ead8"
+
+[style.finish]
+shadows = [{ color = "#00000099", angle = 90, distance = 0.04, blur = 0.2, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

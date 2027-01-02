@@ -1,0 +1,53 @@
+# 重点词
+category = "Variety"
+order = 240
+
+[locale.zh-CN]
+name = "重点词"
+words = "只要[三步]就搞定"
+font = "sans-heavy"
+size = 0.06
+
+[locale.zh-TW]
+name = "重點詞"
+words = "只要[三步]就搞定"
+font = "sans-heavy"
+size = 0.06
+
+[locale.en]
+name = "Keyword"
+words = "Just [3 steps]"
+family = "Montserrat"
+weight = 900
+size = 0.058
+
+[locale.ja]
+name = "キーワード強調"
+words = "たった[三手順]で完了"
+font = "sans-heavy"
+size = 0.046
+
+[locale.es]
+name = "Palabra clave"
+words = "Solo [3 pasos]"
+family = "Montserrat"
+weight = 900
+size = 0.056
+
+[style]
+shadow = false
+
+[style.finish]
+outlines = [{ color = "#121212", width = 0.07 }]
+shadows = [{ color = "#000000a6", angle = 90, distance = 0.07, blur = 0.06, spread = 0.0 }]
+
+# 示例文字中方括号内的词
+[key]
+color = "#ffd400"
+fontScale = 1.45
+
+[motion]
+enter = "zoom-in"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3

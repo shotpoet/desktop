@@ -144,7 +144,7 @@ opt-level = 3
 
 # Concat 的图形与语音依赖，提交与 `crates/engine/Cargo.toml` 一致
 [patch.crates-io]
-wgpu-core = { git = 'https://github.com/shotpoet/Concat', rev = 'eb416d2fd16ad9d3faf99b0e3fa7d19e237e8269' }
-wgpu-hal = { git = 'https://github.com/shotpoet/Concat', rev = 'eb416d2fd16ad9d3faf99b0e3fa7d19e237e8269' }
-i-slint-renderer-skia = { git = 'https://github.com/shotpoet/Concat', rev = 'eb416d2fd16ad9d3faf99b0e3fa7d19e237e8269' }
-whisper-rs-sys = { git = 'https://github.com/shotpoet/Concat', rev = 'eb416d2fd16ad9d3faf99b0e3fa7d19e237e8269' }
+wgpu-core = { git = 'https://github.com/shotpoet/Concat', rev = 'b40b9388897118421890bc6ce98bf9399b3a115d' }
+wgpu-hal = { git = 'https://github.com/shotpoet/Concat', rev = 'b40b9388897118421890bc6ce98bf9399b3a115d' }
+i-slint-renderer-skia = { git = 'https://github.com/shotpoet/Concat', rev = 'b40b9388897118421890bc6ce98bf9399b3a115d' }
+whisper-rs-sys = { git = 'https://github.com/shotpoet/Concat', rev = 'b40b9388897118421890bc6ce98bf9399b3a115d' }

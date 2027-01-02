@@ -1,0 +1,49 @@
+# 冰蓝
+category = "Gradient"
+order = 360
+
+[locale.zh-CN]
+name = "冰蓝"
+words = "零下二十度"
+font = "sans-heavy"
+size = 0.09
+
+[locale.zh-TW]
+name = "冰藍"
+words = "零下二十度"
+font = "sans-heavy"
+size = 0.09
+
+[locale.en]
+name = "Ice Blue"
+words = "Below Zero"
+family = "Montserrat"
+weight = 900
+size = 0.078
+
+[locale.ja]
+name = "アイスブルー"
+words = "氷点下二十度"
+font = "sans-heavy"
+size = 0.08
+
+[locale.es]
+name = "Azul hielo"
+words = "Bajo cero"
+family = "Montserrat"
+weight = 900
+size = 0.09
+
+[style]
+shadow = false
+
+[style.finish]
+blend = { colors = ["#ffffff", "#7fd8ff", "#2b7fe0"], at = [0.1, 0.6, 0.95], angle = 90, whole = false }
+outlines = [{ color = "#0b3566", width = 0.035 }]
+shadows = [{ color = "#8fdcff8c", angle = 90, distance = 0.0, blur = 0.7, spread = 0.08 }, { color = "#8fdcffe6", angle = 90, distance = 0.0, blur = 0.15, spread = 0.0 }]
+
+[motion]
+enter = "fade"
+enterSeconds = 0.4
+exit = "fade"
+exitSeconds = 0.3
