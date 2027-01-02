@@ -31,7 +31,7 @@ enum Page {
     Home,
     /// 我的项目
     Projects,
-    /// 剪辑工程，与「我的项目」用页签切换
+    /// 剪辑工程
     Editing,
     Assets,
     Recycle,

@@ -45,7 +45,7 @@ With Jianying selected, choose **Send to** in the editing toolbar or on a canvas
 
 ### Studio
 
-Switch to **Video editor** at the top of **My projects** to browse local editing projects. Click a cover to open a project, or choose **New project** to set the name, aspect ratio, resolution and frame rate. Search by name or sort by last edit or name. The menu on each card lets you rename the project or show its folder.
+Choose **Video editor** in the sidebar to browse local editing projects. Click a cover to open a project, or choose **New project** to set the name, aspect ratio, resolution and frame rate. Search by name or sort by last edit or name. The menu on each card lets you rename the project or show its folder.
 
 Use `⌘F` (`Ctrl+F` on Windows and Linux) to search and `⌘N` (`Ctrl+N`) to create a project. Use the arrow keys to select a project, Enter to open it and `F2` to rename it. In the editor, choose **Import media** or drop files into the window, then drag media onto the timeline. Choose **Local projects** to switch projects.
 

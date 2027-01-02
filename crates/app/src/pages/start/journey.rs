@@ -201,7 +201,7 @@ impl Journey {
             .when(!last, |row| row.child(dashes(p).absolute().left(px(11.)).right(px(11.)).bottom_0().h(px(1.))))
             .on_click(move |_, _, cx| match &key {
                 Some(key) => nav::go_project(key, cx),
-                None => nav::go_page(2, cx),
+                None => nav::go_page(3, cx),
             })
             .into_any_element()
     }

@@ -233,13 +233,7 @@ impl Render for ProjectBrowser {
                         .h_flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(crate::ui::tabs::tabs(
-                            "project-tabs",
-                            vec![t("desktop.nav.projects"), t("nav.editing")],
-                            1,
-                            cx,
-                            |_, _, cx| crate::pages::nav::go_page(1, cx),
-                        ))
+                        .child(div().flex_none().t_display().child(t("nav.editing")))
                         .child(div().flex_1())
                         .when(wide && !self.projects.is_empty(), |d| d.child(self.filters(window, cx)))
                         .child(

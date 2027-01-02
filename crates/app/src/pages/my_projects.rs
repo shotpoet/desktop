@@ -15,7 +15,7 @@ use crate::theme::{ThemeExt, Typography};
 use crate::ui::motion::enter;
 use crate::ui::paper::{self, Look};
 use crate::ui::search::search;
-use crate::ui::tabs::{Art, empty, icon_button, tabs};
+use crate::ui::tabs::{Art, empty, icon_button};
 use crate::ui::{button, icon};
 use crate::workspace::chrome::{GUTTER, PAGE_TOP, page_bar, page_width};
 
@@ -162,7 +162,7 @@ impl Render for MyProjects {
         }
 
         let heading = match &folder {
-            None => tabs("project-tabs", vec![t("desktop.nav.projects"), t("nav.editing")], 0, cx, |_, _, cx| nav::go_page(4, cx)),
+            None => div().flex_none().t_display().child(t("desktop.nav.projects")),
             Some(folder) => div()
                 .h_flex()
                 .items_center()

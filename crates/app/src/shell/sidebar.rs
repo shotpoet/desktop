@@ -32,11 +32,12 @@ struct Destination {
     key: &'static str,
 }
 
-const DESTINATIONS: [Destination; 4] = [
+const DESTINATIONS: [Destination; 5] = [
     Destination { id: "nav-home", label: "desktop.nav.home", glyph: "nav-home", solid: "nav-home-solid", key: "1" },
     Destination { id: "nav-projects", label: "desktop.nav.projects", glyph: "nav-projects", solid: "nav-projects-solid", key: "2" },
-    Destination { id: "nav-assets", label: "desktop.nav.assets", glyph: "nav-assets", solid: "nav-assets-solid", key: "3" },
-    Destination { id: "nav-recycle", label: "desktop.nav.recycle", glyph: "nav-recycle", solid: "nav-recycle-solid", key: "4" },
+    Destination { id: "nav-editing", label: "nav.editing", glyph: "nav-editing", solid: "nav-editing-solid", key: "3" },
+    Destination { id: "nav-assets", label: "desktop.nav.assets", glyph: "nav-assets", solid: "nav-assets-solid", key: "4" },
+    Destination { id: "nav-recycle", label: "desktop.nav.recycle", glyph: "nav-recycle", solid: "nav-recycle-solid", key: "5" },
 ];
 
 /// 快捷键的写法：macOS 为 `⌘1`，其他平台为 `Ctrl 1`
@@ -184,9 +185,10 @@ impl Shell {
     fn current(&self) -> Option<usize> {
         match self.page {
             Page::Home => Some(0),
-            Page::Projects | Page::Editing => Some(1),
-            Page::Assets => Some(2),
-            Page::Recycle => Some(3),
+            Page::Projects => Some(1),
+            Page::Editing => Some(2),
+            Page::Assets => Some(3),
+            Page::Recycle => Some(4),
             Page::Workspace => None,
         }
     }
@@ -240,14 +242,14 @@ impl Shell {
             }))
     }
 
-    /// 打开第 `index` 个导航页，`4` 为剪辑工程
+    /// 打开第 `index` 个导航页
     pub(super) fn visit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         match index {
             0 => self.all_projects(cx),
             1 => self.my_projects(cx),
-            2 => self.asset_library(window, cx),
-            3 => self.recycle_bin(cx),
-            _ => self.editing_projects(window, cx),
+            2 => self.editing_projects(window, cx),
+            3 => self.asset_library(window, cx),
+            _ => self.recycle_bin(cx),
         }
     }
 }

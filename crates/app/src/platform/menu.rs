@@ -97,8 +97,9 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         KeyBinding::new("cmd-1", GoHome, None),
         KeyBinding::new("cmd-2", GoProjects, None),
-        KeyBinding::new("cmd-3", GoAssets, None),
-        KeyBinding::new("cmd-4", GoRecycle, None),
+        KeyBinding::new("cmd-3", GoEditing, None),
+        KeyBinding::new("cmd-4", GoAssets, None),
+        KeyBinding::new("cmd-5", GoRecycle, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-shift-/", Help, None),
@@ -140,9 +141,9 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
     })
     .on_action(|_: &GoHome, cx| visit(0, cx))
     .on_action(|_: &GoProjects, cx| visit(1, cx))
-    .on_action(|_: &GoAssets, cx| visit(2, cx))
-    .on_action(|_: &GoRecycle, cx| visit(3, cx))
-    .on_action(|_: &GoEditing, cx| visit(4, cx))
+    .on_action(|_: &GoEditing, cx| visit(2, cx))
+    .on_action(|_: &GoAssets, cx| visit(3, cx))
+    .on_action(|_: &GoRecycle, cx| visit(4, cx))
     .on_action(|_: &FullScreen, cx| with_key_window(cx, |window| window.toggleFullScreen(None)))
     .on_action(|_: &Minimize, cx| with_key_window(cx, |window| window.performMiniaturize(None)))
     .on_action(|_: &Zoom, cx| with_key_window(cx, |window| window.performZoom(None)))
