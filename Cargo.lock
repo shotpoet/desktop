@@ -9457,7 +9457,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shotpoet"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -9500,7 +9500,7 @@ dependencies = [
 
 [[package]]
 name = "shotpoet-core"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -9522,7 +9522,7 @@ dependencies = [
 
 [[package]]
 name = "shotpoet-editor"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "rand 0.9.5",
  "serde",
@@ -9531,7 +9531,7 @@ dependencies = [
 
 [[package]]
 name = "shotpoet-engine"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "ab_glyph",
  "concat",
@@ -9553,7 +9553,7 @@ dependencies = [
 
 [[package]]
 name = "shotpoet-exporter"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "image",
  "serde_json",
@@ -9566,7 +9566,7 @@ dependencies = [
 
 [[package]]
 name = "shotpoet-local"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -9586,7 +9586,7 @@ dependencies = [
 
 [[package]]
 name = "shotpoet-motion"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "fontdb 0.24.0",
@@ -9602,7 +9602,7 @@ dependencies = [
 
 [[package]]
 name = "shotpoet-player"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "cpal",
  "ffmpeg-the-third",
@@ -9615,7 +9615,7 @@ dependencies = [
 
 [[package]]
 name = "shotpoet-runner"
-version = "0.7.9"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
