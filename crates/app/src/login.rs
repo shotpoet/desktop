@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use crate::i18n::{t, translate_server};
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::{TRAFFIC_LIGHTS, icon};
+use crate::ui::icon;
 
 /// 登录页的状态，由根视图持有
 pub enum LoginState {
@@ -54,7 +54,7 @@ pub fn view<V: 'static>(
         .size_full()
         .bg(p.background)
         .text_color(p.primary)
-        .child(div().h(px(52.)).w_full().flex_none().pl(px(12. + TRAFFIC_LIGHTS)).window_control_area(WindowControlArea::Drag))
+        .child(div().h(px(52.)).w_full().flex_none().window_control_area(WindowControlArea::Drag))
         .child(
             div()
                 .v_flex()

@@ -214,6 +214,7 @@ impl Render for Gallery {
         let p = cx.theme();
         let viewport = window.viewport_size();
         let (w, h) = (f32::from(viewport.width), f32::from(viewport.height));
+        let lead = crate::workspace::chrome::lead(window).max(px(16.));
         let item = &self.items[self.index];
         let gap = if self.items.len() > 1 { 64. } else { 24. };
         let available = ((w - 2. * gap).max(1.), (h - 124.).max(1.));
@@ -295,8 +296,8 @@ impl Render for Gallery {
                 div()
                     .absolute()
                     .top(px(12.))
-                    .left(px(ui::TRAFFIC_LIGHTS + 16.))
-                    .max_w(px((w - ui::TRAFFIC_LIGHTS - 172.).max(64.)))
+                    .left(lead)
+                    .max_w(px((w - f32::from(lead) - 156.).max(64.)))
                     .h(px(34.))
                     .px(px(12.))
                     .rounded(px(12.))

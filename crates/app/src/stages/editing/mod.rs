@@ -23,7 +23,7 @@ mod bar;
 mod color;
 mod cut;
 mod draft;
-mod effects;
+pub(crate) mod effects;
 pub(crate) mod erase;
 mod external;
 mod rough;
@@ -45,8 +45,8 @@ mod media;
 mod panels;
 mod player;
 pub mod preview;
-mod timeline;
-mod widgets;
+pub(crate) mod timeline;
+pub(crate) mod widgets;
 
 pub(crate) use cut::RATIOS;
 use export::{ExportDialog, ExportDialogEvent};
@@ -208,7 +208,8 @@ pub struct EditingStage {
     pub(crate) number_input: Entity<InputState>,
     /// 草稿参数处于修改状态
     pub(crate) drafting: bool,
-    pub(crate) fullscreen: bool,
+    /// 浮层顶栏左侧的留白
+    pub(crate) lead: Pixels,
     pub(crate) place: shotpoet_editor::TransitionPlace,
     pub(crate) all_joins: bool,
     /// 时间轴的滚动位置与高度
@@ -374,7 +375,7 @@ impl EditingStage {
             number: None,
             number_input: Self::number_input(window, cx),
             drafting: false,
-            fullscreen: false,
+            lead: px(12.),
             place: shotpoet_editor::TransitionPlace::Join,
             all_joins: false,
             scroll: point(0., 0.),
@@ -861,7 +862,7 @@ impl Render for EditingStage {
         if self.cut_view == CutView::Closed && self.store.read(cx).canvas_board.is_some() {
             return scoped(p, div().id("canvas-editor-status").v_flex().flex_none().children(self.transfer_status(p, cx)));
         }
-        self.fullscreen = window.is_fullscreen();
+        self.lead = crate::workspace::chrome::lead(window);
         let loaded = self.store.read(cx).board.is_some();
 
         self.last_size = window.viewport_size();

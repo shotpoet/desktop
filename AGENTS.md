@@ -18,11 +18,11 @@
 - `crates/core` 是与界面无关的逻辑：站点配置、交接登录、会话、钥匙串与渠道凭证；`crates/app` 是 GPUI 界面与深链接入口。
 - `crates/runner` 是进程内的本地执行器：直连各上游生成图片与视频并把产物写入本机目录（`Runner::check`、`execute`、`cancel`），上游适配在 `upstream/`，预览图与视频抽帧在 `thumbnail`，视频解码依赖系统的 FFmpeg 库；`localrun` 的 JSON 字段名与协议版本（任务协议 3、执行器协议 2）和旧客户端一致。
 - `crates/engine` 是剪辑方案的合成引擎，预览、播放和导出共用：把 `crates/editor` 的时间线翻译成 Concat 引擎的片段（`Scene`），由它解码、在显卡上合成、混音和编码。`effects/` 是自带的效果包（`effect.toml` 与 `effect.wgsl`），编入程序，启动后写入缓存目录的 `engine/`。文字片段用系统字体渲染成透明 PNG 叠加。
-- 专业剪辑在 `crates/app/src/studio` 中接入主窗口，GPUI 负责输入、主题、项目素材、本机工程和发布操作。`crates/engine/src/studio` 负责原生工程转换、素材来源与发布快照。仅 `crates/engine` 引用 `concat` 和 `concat_*`。侧栏「剪辑」打开工程列表，可搜索、排序、重命名或新建工程。新建时可指定画幅、分辨率和帧率。工程清单在后台读取，封面按可见范围加载。本机工程保存在用户数据目录的 `studio/local/` 下，按站点、账号和工作区隔离。工作台和画布共用「专业剪辑」入口，工程保存在 `studio/projects/` 下，另按项目和方案隔离。原方案用于初始化和新建，发布只回传成片。
+- 专业剪辑在 `crates/app/src/studio` 中接入主窗口，GPUI 负责输入、主题、加载画面、项目素材、本机工程和发布操作。界面按 `DESIGN.md` 的「专业剪辑」一节在 Concat 仓库中实现，嵌入时的样式由 `Theme.host.active` 控制，新界面元素尽量放在独立文件中。`crates/engine/src/studio` 负责原生工程转换、素材来源与发布快照。仅 `crates/engine` 引用 `concat` 和 `concat_*`。侧栏「剪辑」打开工程列表，可搜索、排序、重命名或新建工程。新建时可指定画幅、分辨率和帧率。工程清单在后台读取，封面按可见范围加载。本机工程保存在用户数据目录的 `studio/local/` 下，按站点、账号和工作区隔离。工作台和画布共用「专业剪辑」入口，工程保存在 `studio/projects/` 下，另按项目和方案隔离。原方案用于初始化和新建，发布只回传成片。
 - Concat 的源码来自 `https://github.com/shotpoet/Concat` 的 `shotpoet` 分支，使用 `embedded` 功能。依赖通过 `rev` 固定到同一提交，源码保留在独立仓库。升级步骤如下。
   1. 在 fork 中核对上游版本和嵌入接口。将 `crates/engine/Cargo.toml` 的所有 Concat 依赖和根 `Cargo.toml` 中 `[patch.crates-io]` 的 `rev` 改成完整的提交哈希，运行 `cargo update -p concat-host`。
   2. 对照 fork 的 `src/Cargo.toml` 核对 `wgpu-core`、`wgpu-hal`、`i-slint-renderer-skia`、`whisper-rs-sys` 补丁，对照 `scripts/ci/deps.lock` 和 `ffmpeg-the-third` 的版本核对 `packaging/onnx/versions.env` 与工作区依赖。
-  3. 同步 `packaging/engine/NOTICE.md` 和 `packaging/engine/LICENSES-STUDIO.txt`。效果包译名写入 `crates/app/assets/locales/*/effects.json`，键为包标识去掉 `concat.`，分类、参数和选项用英文标签的小驼峰形式，缺少时显示上游英文。
+  3. 同步 `packaging/engine/NOTICE.md` 和 `packaging/engine/LICENSES-STUDIO.txt`，组件、模型或素材有增减时更新「关于」页的名单 `crates/app/src/account/about.rs`。效果包译名写入 `crates/app/assets/locales/*/effects.json`，键为包标识去掉 `concat.`，自带效果包为 `shotpoet-<名称>`，分类、参数、选项、参数分组和文字样式用英文标签的小驼峰形式，普通剪辑台与专业剪辑共用，缺少时显示上游英文。专业剪辑的其余文案写在 fork 的 `locales/`，只在嵌入时使用的键以 `host.` 开头。
   4. 运行 `cargo test --workspace --locked`，在两个剪辑界面核对预览、播放与导出，确认本机工程可重新打开，工作台与画布可发布成片。
 - 效果包、蒙版、混合模式、变速曲线、抠像与防抖存在片段的 `fx` 字段（`crates/editor/src/fx.rs`），主站原样保存，网页端不显示。转场包以 `fade` 为基础转场，只用于主轨接缝。`Item` 与 `Fx` 保留读到的未知字段。
 - 抠像与防抖先分析素材（`Scene::preparation`），预览在后台完成后重新打开，导出在渲染前完成。结果与模型存在缓存目录的 `engine/`。

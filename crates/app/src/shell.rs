@@ -447,7 +447,11 @@ impl Render for Shell {
             layout + (SIDEBAR_PANEL - SIDEBAR_RAIL) * Layout::expansion(window, cx)
         };
         let width = f32::from(window.viewport_size().width);
-        crate::workspace::chrome::place_lights(if self.canvas.is_some() { 1. } else { Layout::expansion(window, cx) }, window);
+        let lights = match &self.canvas {
+            Some(canvas) => canvas.update(cx, |canvas, _| canvas.lights(window)),
+            None => crate::workspace::chrome::lights_at(Layout::expansion(window, cx)),
+        };
+        crate::workspace::chrome::place_lights(lights, window);
 
         div()
             .id("shell")

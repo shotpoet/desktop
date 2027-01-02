@@ -9,7 +9,8 @@
     "folder": "Disk library",
     "editors": "Video editor",
     "channels": "Your channels",
-    "team": "Team"
+    "team": "Team",
+    "about": "About"
   },
   "pagination": "Pagination",
   "loadFailed": "Unable to load, try again later",

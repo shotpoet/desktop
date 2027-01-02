@@ -9,7 +9,8 @@
     "folder": "磁碟資源庫",
     "editors": "剪輯工具",
     "channels": "自帶管道",
-    "team": "團隊"
+    "team": "團隊",
+    "about": "關於"
   },
   "pagination": "分頁",
   "loadFailed": "載入失敗，請稍後再試",

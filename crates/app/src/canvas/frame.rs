@@ -105,7 +105,6 @@ impl Canvas {
     pub(super) fn topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.theme();
         let ready = !self.board.is_empty();
-        let lights = if window.is_fullscreen() { 0. } else { ui::TRAFFIC_LIGHTS };
         let edge = if p.dark { rgba(0xFFFFFF1A) } else { rgba(0x0000000A) };
         let mark = div()
             .id("board-close")
@@ -140,7 +139,7 @@ impl Canvas {
             .items_center()
             .flex_none()
             .h(px(chrome::TITLE_BAR))
-            .pl(px(if lights > 0. { lights + 16. } else { 16. }))
+            .pl(chrome::lead(window).max(px(16.)))
             .pr(px(12.))
             .bg(p.surface)
             .child(left)

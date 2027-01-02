@@ -112,6 +112,9 @@ pub fn init(cx: &mut App, raise: impl Fn() + 'static) {
     ]);
 
     cx.on_action(|_: &About, cx| {
+        if account(cx).is_some() {
+            return show_tab(Tab::About, cx);
+        }
         cx.foreground_executor()
             .spawn(async {
                 if let Some(mtm) = MainThreadMarker::new() {

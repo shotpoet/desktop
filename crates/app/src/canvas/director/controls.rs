@@ -576,9 +576,9 @@ impl Canvas {
             .flex_none()
             .h(px(chrome::TITLE_BAR))
             .bg(p.surface)
-            .px(px(12.))
+            .pl(chrome::lead(window))
+            .pr(px(12.))
             .gap(px(7.))
-            .child(chrome::traffic_lights())
             .child(tool("d-back", "chevron-left", "common.back", false, p).on_click(cx.listener(|this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.save_director(Some(false), cx);

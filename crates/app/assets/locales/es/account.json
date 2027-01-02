@@ -9,7 +9,8 @@
     "folder": "Biblioteca en disco",
     "editors": "Editor de vídeo",
     "channels": "Tus canales",
-    "team": "Equipo"
+    "team": "Equipo",
+    "about": "Acerca de"
   },
   "pagination": "Paginación",
   "loadFailed": "No se pudo cargar, inténtalo más tarde",

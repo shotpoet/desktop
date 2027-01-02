@@ -19,6 +19,7 @@ use crate::ui::wash::Wash as _;
 use crate::ui::{account_name, icon, tooltip};
 use crate::workspace::layout::{Layout, SIDEBAR_PANEL, SIDEBAR_RAIL};
 
+mod about;
 mod billing;
 mod channels;
 mod dialog;
@@ -368,7 +369,8 @@ impl Footer {
     }
 
     /// 帮助、反馈、使用条款与隐私政策
-    fn support_entries(&self, cx: &App) -> Vec<Entry> {
+    fn support_entries(&self, cx: &mut Context<Self>) -> Vec<Entry> {
+        let me = cx.entity().downgrade();
         let store = self.store.read(cx);
         let site = store.client.site().clone();
         let page = |path: &'static str| {
@@ -390,6 +392,12 @@ impl Footer {
             Entry::Separator,
             Entry::Item(Item::new(t("nav.support.terms"), page("/terms.html")).icon("terms")),
             Entry::Item(Item::new(t("nav.support.privacy"), page("/privacy.html")).icon("privacy")),
+            Entry::Item(
+                Item::new(t("menu.about"), move |_, cx| {
+                    let _ = me.update(cx, |footer, cx| footer.request(Request::Dialog(Tab::About), cx));
+                })
+                .icon("info"),
+            ),
         ]);
 
         entries

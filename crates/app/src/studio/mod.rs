@@ -10,10 +10,12 @@ mod projects;
 
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
-use crate::i18n::{Language, language, t};
+use crate::chat::widgets::Tip as _;
+use crate::i18n::{Language, language, t, t_with};
+use crate::stages::editing::widgets::inset_ring;
 use crate::store::AppStore;
 use crate::theme::{ThemeExt, Typography};
-use crate::ui::{button, toast};
+use crate::ui::{button, icon, toast, wash::Wash as _};
 pub(crate) use browser::ProjectBrowser;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -162,11 +164,9 @@ impl Studio {
             cx.notify();
         })
         .detach();
-        cx.observe_global::<crate::theme::Theme>(|this, cx| {
-            this.sync_bar(cx);
-            cx.notify();
-        })
-        .detach();
+        // 组件库的输入框与提示在专业剪辑打开期间用剪辑台色板
+        crate::theme::set_studio(true, cx);
+        cx.on_release(|_, cx| crate::theme::set_studio(false, cx)).detach();
         cx.observe_window_activation(window, |this, window, _| {
             if !window.is_window_active() {
                 this.modifiers(Modifiers::default());
@@ -265,6 +265,7 @@ impl Studio {
         let editor = if let Some(current) = &cx.global::<Workspace>().editor {
             current.clone()
         } else {
+            studio::set_words(chrome::word);
             let root = shotpoet_core::paths::data_dir().join("studio");
             let created = Rc::new(studio::start(&root)?);
             cx.global_mut::<Workspace>().editor = Some(created.clone());
@@ -274,13 +275,14 @@ impl Studio {
             Language::ZhCn => "zh-Hans",
             other => other.code(),
         };
-        editor.open(path, lang, cx.theme().dark)?;
+        editor.open(path, lang, true)?;
         if self.cut.is_some() && project::remember(path).is_err() {
             toast::error(cx, t("studio.rememberFailed"));
         }
         if cfg!(all(feature = "driver", debug_assertions)) && std::env::var_os("SHOTPOET_DRIVER_HIDDEN").is_some() {
             editor.silence();
         }
+        editor.set_lead(crate::workspace::chrome::lead(window).into());
         self.bounds.set(Bounds::new(Point::default(), window.viewport_size()));
         self.editor = Some(editor);
         self.sync_bar(cx);
@@ -385,6 +387,46 @@ impl Studio {
         }
         true
     }
+
+    /// 编辑器画面出现前的顶栏，返回按钮与标题的位置同编辑器
+    fn loading_bar(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let p = cx.theme();
+        let bar = gpui_kit::component::TitleBar::new()
+            .h(px(64.))
+            .pl(crate::workspace::chrome::lead(window))
+            .border_color(gpui::transparent_black())
+            .bg(p.background)
+            .on_close_window(|_, window, cx| crate::root::Root::close_window(window, cx))
+            .child(
+                div()
+                    .id("studio-back")
+                    .size(px(40.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(12.))
+                    .bg(p.surface)
+                    .shadow(vec![inset_ring(p.border)])
+                    .cursor_pointer()
+                    .wash(p.surface_hover)
+                    .tip(t("studio.back"))
+                    .child(icon("chevron-left", 20, p.primary))
+                    .on_click(|_, _, cx| {
+                        leave(cx);
+                    }),
+            );
+        let title = div().absolute().top_0().left_0().h(px(64.)).w_full().flex().items_center().justify_center().child(
+            div()
+                .max_w(relative(0.5))
+                .truncate()
+                .t_title()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t_with("desktop.cut.heading", &[("name", self.title.clone())])),
+        );
+
+        div().relative().w_full().flex_none().child(bar).child(title)
+    }
 }
 
 impl Render for Studio {
@@ -394,6 +436,7 @@ impl Render for Studio {
             && self.error.is_none()
         {
             editor.set_window_buttons(chrome::window_buttons(window));
+            editor.set_lead(crate::workspace::chrome::lead(window).into());
             return div()
                 .relative()
                 .size_full()
@@ -401,22 +444,12 @@ impl Render for Studio {
                 .bg(p.background)
                 .text_color(p.primary)
                 .t_body()
-                .child(self.surface(cx))
+                .child(self.surface(window, cx))
                 .when(self.library.visible, |d| d.child(self.library_panel(window, cx)))
                 .when_some(self.projects.as_ref(), |d, entries| d.child(self.projects_panel(entries, window, cx)))
                 .children(self.form.clone())
                 .into_any_element();
         }
-        let bar = gpui_kit::component::TitleBar::new()
-            .h(px(42.))
-            .border_color(p.alpha2)
-            .bg(p.surface)
-            .on_close_window(|_, window, cx| crate::root::Root::close_window(window, cx))
-            .child(button::outline("studio-back", t("studio.back")).small().icon("chevron-left").on_click(|_, _, cx| {
-                leave(cx);
-            }))
-            .child(div().flex_1().min_w_0().px_3().truncate().t_body_strong().child(self.title.clone()))
-            .child(div().pr_4().t_body().text_color(p.secondary).child(t("studio.local")));
         let body = if let Some(error) = &self.error {
             div()
                 .v_flex()
@@ -464,7 +497,7 @@ impl Render for Studio {
             .bg(p.background)
             .text_color(p.primary)
             .t_body()
-            .child(bar)
+            .child(self.loading_bar(window, cx))
             .child(body)
             .when_some(self.projects.as_ref(), |d, entries| d.child(self.projects_panel(entries, window, cx)))
             .children(self.form.clone())

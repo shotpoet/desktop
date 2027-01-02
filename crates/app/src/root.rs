@@ -392,15 +392,20 @@ impl Render for Root {
         }
 
         let editor = crate::studio::active(cx);
-        if editor.is_some() || self.guest.is_some() || !matches!(self.status, Status::SignedIn(_)) {
-            crate::workspace::chrome::place_lights(1., window);
+        if editor.is_some() {
+            crate::workspace::chrome::place_lights(crate::workspace::chrome::STUDIO_LIGHTS, window);
+        } else if let Some(canvas) = &self.guest {
+            let lights = canvas.update(cx, |canvas, _| canvas.lights(window));
+            crate::workspace::chrome::place_lights(lights, window);
+        } else if !matches!(self.status, Status::SignedIn(_)) {
+            crate::workspace::chrome::place_lights(crate::workspace::chrome::lights_at(1.), window);
         }
         if let Some(editor) = editor {
             return div()
                 .relative()
                 .size_full()
                 .font_family(crate::theme::FONT)
-                .child(editor)
+                .child(crate::theme::scoped(crate::theme::Palette::STUDIO, editor))
                 .child(crate::ui::overlays(cx))
                 .into_any_element();
         }

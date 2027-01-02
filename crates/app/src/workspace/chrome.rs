@@ -1,4 +1,4 @@
-//! 窗口标题栏的部件：红绿灯占位、Windows 与 Linux 窗口按钮的占位、阶段页签；标题栏高 56，整行可拖动窗口
+//! 窗口标题栏的部件：macOS 窗口按钮的位置与左侧留白、Windows 与 Linux 窗口按钮的占位、阶段页签；标题栏高 56，整行可拖动窗口
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::*;
@@ -6,9 +6,9 @@ use gpui_kit::*;
 use crate::i18n::t;
 use crate::stages::Stage;
 use crate::theme::{Palette, Typography};
+use crate::ui::icon;
 use crate::ui::motion::{cubic_out, tween};
 use crate::ui::popup::BoundsCell;
-use crate::ui::{TRAFFIC_LIGHTS, icon};
 
 /// 标题栏高度
 pub const TITLE_BAR: f32 = 56.;
@@ -16,27 +16,35 @@ pub const TITLE_BAR: f32 = 56.;
 /// Windows 与 Linux 的窗口按钮占位：`w-36`
 pub const WINDOW_CONTROLS: f32 = if cfg!(target_os = "macos") { 0.0 } else { 144.0 };
 
-/// macOS 红绿灯的占位，与标题栏左内边距 12 合计 80
-pub fn traffic_lights() -> Div {
-    div().w(px(TRAFFIC_LIGHTS)).h(px(1.)).flex_none()
+/// 从窗口左边缘开始的顶栏，左侧第一个元素距窗口左边缘的距离：macOS 上与窗口按钮相隔 16，系统全屏与其他平台为 12
+pub fn lead(window: &Window) -> Pixels {
+    px(if cfg!(target_os = "macos") && !window.is_fullscreen() { 96. } else { 12. })
 }
 
-/// macOS 红绿灯的位置：`expansion` 为 0 时在收起的侧栏上方，与侧栏左右对齐；为 1 时在展开的侧栏或整屏界面的顶栏里
+/// macOS 窗口按钮的位置：`expansion` 为 0 时在收起的侧栏上方，与侧栏左右对齐；为 1 时在展开的侧栏或整屏界面的顶栏里
 pub fn lights_at(expansion: f32) -> Point<Pixels> {
     point(px(8. + 12. * expansion), px(11. + 10. * expansion))
 }
 
-/// 位置变化时移动红绿灯
+/// 专业剪辑的顶栏高 64，窗口按钮在其中垂直居中
+pub const STUDIO_LIGHTS: Point<Pixels> = point(px(20.), px(25.));
+
+/// 画布上的窗口按钮：剪辑台浮层打开时随 `shown` 从画布顶栏移到浮层顶栏，浮层距窗口边缘 12
+pub fn canvas_lights(shown: f32) -> Point<Pixels> {
+    point(px(20. + 12. * shown), px(21. + 16. * shown))
+}
+
+/// 位置变化时移动 macOS 窗口按钮
 #[cfg(target_os = "macos")]
-pub fn place_lights(expansion: f32, window: &Window) {
-    thread_local!(static PLACED: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) });
-    if PLACED.replace(expansion) != expansion {
-        window.set_traffic_light_position(lights_at(expansion));
+pub fn place_lights(at: Point<Pixels>, window: &Window) {
+    thread_local!(static PLACED: std::cell::Cell<Option<Point<Pixels>>> = const { std::cell::Cell::new(None) });
+    if PLACED.replace(Some(at)) != Some(at) {
+        window.set_traffic_light_position(at);
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn place_lights(_: f32, _: &Window) {}
+pub fn place_lights(_: Point<Pixels>, _: &Window) {}
 
 /// Windows 与 Linux 窗口按钮的占位
 pub fn window_controls() -> Div {

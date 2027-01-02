@@ -314,10 +314,10 @@ impl EditingStage {
             .h_flex()
             .h(px(64.))
             .flex_none()
-            .px(px(12.))
+            .pl(self.lead)
+            .pr(px(12.))
             .items_center()
             .window_control_area(WindowControlArea::Drag)
-            .child(crate::workspace::chrome::traffic_lights().when(!cfg!(target_os = "macos") || self.fullscreen, |gap| gap.w_0()))
             .child(
                 div()
                     .id("cut-back")

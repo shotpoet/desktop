@@ -9,7 +9,8 @@
     "folder": "磁盘资源库",
     "editors": "剪辑工具",
     "channels": "自带渠道",
-    "team": "团队"
+    "team": "团队",
+    "about": "关于"
   },
   "pagination": "分页",
   "loadFailed": "加载失败，请稍后重试",

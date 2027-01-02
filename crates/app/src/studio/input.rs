@@ -128,7 +128,7 @@ impl Studio {
         cx.stop_propagation();
     }
 
-    pub(super) fn surface(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn surface(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let bounds = self.bounds.clone();
         let focus = self.focus.clone();
         let entity = cx.entity();
@@ -205,14 +205,17 @@ impl Studio {
 
         view.when(self.image.is_none(), |d| {
             d.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .h_flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(cx.theme().secondary)
-                    .child(t("studio.preparing")),
+                div().absolute().inset_0().v_flex().child(self.loading_bar(window, cx)).child(
+                    div()
+                        .flex_1()
+                        .h_flex()
+                        .gap_2()
+                        .items_center()
+                        .justify_center()
+                        .text_color(cx.theme().secondary)
+                        .child(super::spinner(cx.theme()))
+                        .child(t("studio.preparing")),
+                ),
             )
         })
         .when_some(self.image.clone(), |d, image| d.child(img(image).absolute().inset_0().size_full().object_fit(ObjectFit::Fill)))

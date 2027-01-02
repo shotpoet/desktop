@@ -59,7 +59,7 @@ fn categories(kind: PackKind) -> Vec<&'static str> {
 }
 
 /// 上游的英文标签换成语言包里的键：`Blur Frame` 为 `blurFrame`
-fn slug(label: &str) -> String {
+pub(crate) fn slug(label: &str) -> String {
     let words = label.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
 
     words

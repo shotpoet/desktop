@@ -731,11 +731,21 @@ impl Canvas {
         self.cut.height.unwrap_or_else(|| Layout::get(cx).cut_height).clamp(CUT_MIN_HEIGHT, limit)
     }
 
+    /// 浮层打开的进度：0 为关闭，1 为打开
+    fn cut_shown(&self, window: &mut Window) -> f32 {
+        ui::motion::tween(window, "canvas-cut", if self.cut.full() { 1. } else { 0. }, 360, ui::motion::cubic_out)
+    }
+
+    /// macOS 窗口按钮的位置
+    pub(crate) fn lights(&self, window: &mut Window) -> Point<Pixels> {
+        chrome::canvas_lights(self.cut_shown(window))
+    }
+
     /// 剪辑台：盖在画布上的浮层，或停靠在画布下方
     pub(super) fn cut_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let stage = self.cut.stage.as_ref()?.clone();
         let full = self.cut.full();
-        let shown = ui::motion::tween(window, "canvas-cut", if full { 1. } else { 0. }, 360, ui::motion::cubic_out);
+        let shown = self.cut_shown(window);
         self.cut.settled = full && shown >= 1.;
         if self.cut.leaving && shown < 0.01 {
             self.cut.leaving = false;
