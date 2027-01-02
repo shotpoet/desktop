@@ -20,7 +20,7 @@ const STEP: f32 = 44.;
 const INSET: f32 = 12.;
 /// 面板上沿到第一个导航项的距离
 const NAV_TOP: f32 = 74.;
-/// macOS 窗口控制按钮占用的高度，标志与导航整体下移
+/// macOS 窗口控制按钮占用的高度：收起的侧栏从按钮下方开始，展开时包住按钮
 const LIGHTS: f32 = if cfg!(target_os = "macos") { 28. } else { 0. };
 
 /// 导航项：名称、图标、选中时的图标与快捷键
@@ -75,12 +75,14 @@ impl Shell {
         let expansion = Layout::expansion(window, cx);
         let lights = if window.is_fullscreen() { 0. } else { LIGHTS };
         let width = SIDEBAR_RAIL + (SIDEBAR_PANEL - SIDEBAR_RAIL) * expansion;
+        // 面板上沿随展开上移，内容下移同样的距离，图标在窗口中的位置不变
+        let (top, lead) = (SIDEBAR_GAP + lights * (1. - expansion), lights * expansion);
 
         div()
             .id("sidebar")
             .absolute()
             .left(px(SIDEBAR_GAP))
-            .top(px(SIDEBAR_GAP))
+            .top(px(top))
             .bottom(px(SIDEBAR_GAP))
             .w(px(width))
             .rounded(px(16.))
@@ -96,7 +98,7 @@ impl Shell {
                     .overflow_hidden()
                     .v_flex()
                     .px(px(INSET - 1.))
-                    .pt(px(INSET - 1. + lights))
+                    .pt(px(INSET - 1. + lead))
                     .pb(px(INSET - 1.))
                     .child(self.mark(p, expansion, window, cx))
                     .child(div().h(px(NAV_TOP - INSET - CELL)).flex_none())

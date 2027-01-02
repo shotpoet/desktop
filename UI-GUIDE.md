@@ -75,7 +75,7 @@ scripts/drive.py /tmp/shotpoet-driver-$(basename $PWD).sock 'wait 1500' 'click 1
 - 所有界面文案用 `i18n::t("键")`、`t_with("键", &[("name", ..)])`，键与旧界面的语言包一致（`crates/app/assets/locales/<语言>/<分区>.json`，分区名即键的第一段）；侧栏与首页的文案在 `desktop.json`，新增文案补齐五种语言。服务端的英文提示用 `translate_server`。
 - 颜色、阴影只取 `cx.theme()`（`Palette`），不要写死色值；字号用 `Typography` 的 `t_body()` 等；图标用 `ui::icon(名称, 尺寸, 颜色)`（GPUI 的 SVG 不继承父元素文字颜色，必须显式给色），图标名与旧界面一致，素材在 `assets/icons`。
 - 深色模式也要对：驱动命令 `appearance dark` 切换后截图检查。
-- 窗口左上角的红绿灯占位用 `ui::TRAFFIC_LIGHTS`，可拖动区域用 `window_control_area(WindowControlArea::Drag)`。
+- 窗口左上角的红绿灯占位用 `ui::TRAFFIC_LIGHTS`，位置用 `workspace::chrome::place_lights` 设置，可拖动区域用 `window_control_area(WindowControlArea::Drag)`。
 - 注释用中文，只陈述现状，不写变更历史；提交信息用英文，不带 AI 署名；用户界面不写安抚式、营销式文案。
 - 只改自己区域的文件；共用文件（`main.rs`、`store/mod.rs`、`stages/mod.rs`、`ui/mod.rs`、`Cargo.toml`）只做必须的最小改动（加一行 `mod`、加依赖）。需要共用部件时先看 `ui/` 下有没有，没有就自己新建并写清楚。
 - GPUI 渲染时不要持有对 `cx` 的借用再调用 `cx.listener`（先把数据克隆出来）；闭包里的数据拷贝要小；列表很长时用虚拟列表。

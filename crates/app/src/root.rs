@@ -391,7 +391,11 @@ impl Render for Root {
             crate::theme::sync_components(cx);
         }
 
-        if let Some(editor) = crate::studio::active(cx) {
+        let editor = crate::studio::active(cx);
+        if editor.is_some() || self.guest.is_some() || !matches!(self.status, Status::SignedIn(_)) {
+            crate::workspace::chrome::place_lights(1., window);
+        }
+        if let Some(editor) = editor {
             return div()
                 .relative()
                 .size_full()

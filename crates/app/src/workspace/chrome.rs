@@ -21,6 +21,23 @@ pub fn traffic_lights() -> Div {
     div().w(px(TRAFFIC_LIGHTS)).h(px(1.)).flex_none()
 }
 
+/// macOS 红绿灯的位置：`expansion` 为 0 时在收起的侧栏上方，与侧栏左右对齐；为 1 时在展开的侧栏或整屏界面的顶栏里
+pub fn lights_at(expansion: f32) -> Point<Pixels> {
+    point(px(8. + 12. * expansion), px(11. + 10. * expansion))
+}
+
+/// 位置变化时移动红绿灯
+#[cfg(target_os = "macos")]
+pub fn place_lights(expansion: f32, window: &Window) {
+    thread_local!(static PLACED: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) });
+    if PLACED.replace(expansion) != expansion {
+        window.set_traffic_light_position(lights_at(expansion));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn place_lights(_: f32, _: &Window) {}
+
 /// Windows 与 Linux 窗口按钮的占位
 pub fn window_controls() -> Div {
     div().w(px(WINDOW_CONTROLS)).h(px(1.)).flex_none()
