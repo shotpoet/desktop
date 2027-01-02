@@ -20,7 +20,19 @@ python3 -I packaging/library/fonts.py <原文件目录> <字体目录>
 python3 packaging/library/pack.py build <字体目录> <Concat 目录> <输出目录>
 ```
 
-输出目录的全部文件部署到 `https://shotpoet.ai/studio-library/`，新文件先于 `api/app/v1/library/effects` 上传。客户端从该地址读取目录，用内置的根公钥核对签名。字体、素材与预览图的文件名含校验值，可长期缓存。`effects` 不缓存。
+客户端从 `https://shotpoet.ai/studio-library/` 读取目录，用内置的根公钥核对签名。文件由站点的 nginx 从素材目录直接提供。字体、素材与预览图的文件名含校验值，长期缓存。`effects` 每次访问都核对更新。
+
+发布须先经确认。先上传新文件，再上传 `effects`，不需要重启服务：
+
+```bash
+rsync -rt --chmod=D755,F644 --exclude /api/app/v1/library/effects <输出目录>/ <主机>:<素材目录>/
+```
+
+```bash
+rsync -t --chmod=F644 <输出目录>/api/app/v1/library/effects <主机>:<素材目录>/api/app/v1/library/effects
+```
+
+旧文件保留在服务器上，供尚未更新目录的客户端下载。
 
 签名密钥保存在 `~/.config/shotpoet/library`，由 `pack.py keys` 生成。根私钥用于签发工作密钥，工作密钥用于签署目录，两者都不进入仓库，须另行备份。
 
